@@ -37,23 +37,45 @@ export default function InterviewSession() {
   const {
     config,
     activeSession,
+    isSavingAnswer,
+    saveError,
+    retrySaveCurrentAnswer,
     saveAnswer,
     nextQuestion,
     prevQuestion,
     jumpToQuestion,
     completeInterview,
-    startInterview
+    startInterview,
+    resumeInterview
   } = useInterview();
 
-  // If page was reloaded or visited directly without starting
+  const [sessionError, setSessionError] = useState('');
+
+  // Resume saved in-progress session on browser refresh, or start one if none exists
   useEffect(() => {
     if (!activeSession.isActive && (!activeSession.questions || activeSession.questions.length === 0)) {
-      startInterview({
-        technology: config.technology || 'Java',
-        difficulty: config.difficulty || 'Intermediate',
-        questionCount: config.questionCount || 5,
-        interviewType: config.interviewType || 'Technical'
-      });
+      const savedInterviewId = sessionStorage.getItem('interviewprep_active_interview_id');
+      if (savedInterviewId) {
+        resumeInterview(savedInterviewId)
+          .then((result) => {
+            if (result?.status === 'COMPLETED') {
+              navigate('/evaluation', { replace: true });
+            }
+          })
+          .catch((err) => {
+            sessionStorage.removeItem('interviewprep_active_interview_id');
+            setSessionError(err.message || 'Failed to restore interview session.');
+          });
+      } else {
+        startInterview({
+          technology: config.technology || 'Java',
+          difficulty: config.difficulty || 'Intermediate',
+          questionCount: config.questionCount || 5,
+          interviewType: config.interviewType || 'Technical'
+        }).catch((err) => {
+          setSessionError(err.message || 'Failed to generate interview questions from AI service.');
+        });
+      }
     }
   }, []);
 
@@ -63,8 +85,13 @@ export default function InterviewSession() {
 
   const currentAnswer = currentQuestion ? (activeSession.answers[currentQuestion.id] || '') : '';
 
-  // Timer
-  const [seconds, setSeconds] = useState(0);
+  // Timer (preserves elapsed seconds if session was resumed after refresh)
+  const [seconds, setSeconds] = useState(() => activeSession.timeElapsed || 0);
+  useEffect(() => {
+    if (activeSession.timeElapsed && activeSession.timeElapsed > seconds) {
+      setSeconds(activeSession.timeElapsed);
+    }
+  }, [activeSession.timeElapsed]);
   const [showHint, setShowHint] = useState(false);
   const [showFinishModal, setShowFinishModal] = useState(false);
   const [showAIModal, setShowAIModal] = useState(false);
@@ -112,6 +139,26 @@ export default function InterviewSession() {
   };
 
   if (!currentQuestion) {
+    if (sessionError) {
+      return (
+        <div className="flex flex-col items-center justify-center min-h-[50vh] text-center space-y-4 max-w-md mx-auto">
+          <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <h3 className="text-base font-bold text-slate-900">Unable to Start Interview</h3>
+          <p className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3 w-full">
+            {sessionError}
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/start-interview')}
+            className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs cursor-pointer"
+          >
+            Back to Interview Setup
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="flex flex-col items-center justify-center min-h-[50vh] text-center space-y-4">
         <div className="w-12 h-12 rounded-full border-4 border-blue-600 border-t-transparent animate-spin" />
@@ -164,12 +211,12 @@ export default function InterviewSession() {
               <>
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                 <Sparkles className="w-3 h-3 text-blue-600" />
-                <span>Live Gemini AI</span>
+                <span>Groq AI ({liveModel})</span>
               </>
             ) : (
               <>
                 <Zap className="w-3 h-3 text-amber-500" />
-                <span>Prototype Engine</span>
+                <span>Groq AI ({liveModel})</span>
               </>
             )}
           </button>
@@ -209,8 +256,9 @@ export default function InterviewSession() {
               <button
                 key={q.id}
                 type="button"
+                disabled={isSavingAnswer || isEvaluating}
                 onClick={() => jumpToQuestion(idx)}
-                className={`w-8 h-8 rounded-xl text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
+                className={`w-8 h-8 rounded-xl text-xs font-bold flex items-center justify-center transition-all cursor-pointer disabled:opacity-60 ${
                   isCurrent
                     ? 'bg-blue-600 text-white ring-2 ring-blue-500/30 shadow-xs'
                     : isAnswered
@@ -288,10 +336,27 @@ export default function InterviewSession() {
           <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
             <span className="flex items-center gap-1">
               <Check className="w-3.5 h-3.5 text-emerald-500" />
-              <span>Answers are automatically saved to your practice session.</span>
+              <span>{isSavingAnswer ? 'Saving answer to backend...' : 'Answers are saved to the database when navigating or submitting.'}</span>
             </span>
             <span className="hidden sm:inline">Tip: Aim for at least 40-70 words for a thorough technical answer.</span>
           </div>
+
+          {saveError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-700">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{saveError}</span>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingAnswer}
+                onClick={retrySaveCurrentAnswer}
+                className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {isSavingAnswer ? 'Retrying...' : 'Retry Save'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Navigation Action Buttons */}
@@ -299,19 +364,20 @@ export default function InterviewSession() {
           <button
             type="button"
             onClick={prevQuestion}
-            disabled={currentIndex === 0}
+            disabled={currentIndex === 0 || isSavingAnswer || isEvaluating}
             className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
-            <span>Previous Question</span>
+            <span>{isSavingAnswer ? 'Saving...' : 'Previous Question'}</span>
           </button>
 
           <div className="flex items-center gap-3 w-full sm:w-auto">
             {isLastQuestion ? (
               <button
                 type="button"
+                disabled={isSavingAnswer || isEvaluating}
                 onClick={() => setShowFinishModal(true)}
-                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all cursor-pointer"
+                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-50 text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all cursor-pointer"
               >
                 <span>Submit & Finish Interview</span>
                 <Send className="w-3.5 h-3.5" />
@@ -319,10 +385,11 @@ export default function InterviewSession() {
             ) : (
               <button
                 type="button"
+                disabled={isSavingAnswer || isEvaluating}
                 onClick={nextQuestion}
-                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all cursor-pointer"
+                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-50 text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all cursor-pointer"
               >
-                <span>Save & Next Question</span>
+                <span>{isSavingAnswer ? 'Saving Answer...' : 'Save & Next Question'}</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             )}
@@ -362,12 +429,10 @@ export default function InterviewSession() {
               </div>
               <div>
                 <div className="font-bold text-slate-900">
-                  {isLiveAI ? `Live AI Model: ${liveModel}` : 'Deterministic Prototype Engine'}
+                  {`Groq AI Model: ${liveModel}`}
                 </div>
                 <div className="text-[11px] text-slate-600">
-                  {isLiveAI
-                    ? 'Generates real-time custom semantic evaluation and code critique.'
-                    : 'Instant rule-based scoring engine without needing an external API key.'}
+                  Evaluates technical correctness, completeness, and provides custom model answers via FastAPI.
                 </div>
               </div>
             </div>

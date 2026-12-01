@@ -42,7 +42,7 @@ import { evaluationService } from '../../services/evaluationService';
 
 export default function Evaluation() {
   const navigate = useNavigate();
-  const { latestEvaluation, loadEvaluation, config, activeSession } = useInterview();
+  const { latestEvaluation, fetchAndLoadEvaluation } = useInterview();
   const evaluation = latestEvaluation;
 
   const [expandedQuestions, setExpandedQuestions] = useState({ 0: true });
@@ -68,10 +68,7 @@ export default function Evaluation() {
     setReevalError('');
 
     try {
-      const results = await evaluationService.getInterviewResults(interviewId);
-      if (results && results.questions) {
-        // Evaluation refreshed from backend
-      }
+      await fetchAndLoadEvaluation({ id: interviewId, backendInterviewId: interviewId });
     } catch (err) {
       setReevalError(err.message || 'Failed to refresh evaluation from backend.');
     } finally {
@@ -94,7 +91,7 @@ export default function Evaluation() {
   const score = evaluation.overallScore || 0;
   const reviews = evaluation.questionReviews || [];
   const isLiveAI = Boolean(evaluation.isLiveAI);
-  const modelName = evaluation.aiModelUsed || 'Google Gemini Live';
+  const modelName = evaluation.aiModelUsed || 'Groq AI (openai/gpt-oss-120b)';
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
@@ -159,7 +156,7 @@ export default function Evaluation() {
             </div>
             <p className="text-slate-600 mt-0.5">
               {isLiveAI
-                ? 'Critiqued in real-time by Google Gemini with tailored architectural feedback and qualitative bar-raising insights.'
+                ? 'Evaluated in real-time by Groq LLM with technical scoring, concept coverage, and improvement guidance.'
                 : 'Scored using transparent rule-based metrics analyzing Relevance, Keyword Coverage, Completeness, and Quality.'}
             </p>
           </div>
@@ -175,12 +172,12 @@ export default function Evaluation() {
               {isReevaluating ? (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Evaluating with Gemini...</span>
+                  <span>Refreshing Results...</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Run Live Gemini AI Eval</span>
+                  <span>Refresh Evaluation</span>
                 </>
               )}
             </button>
@@ -420,22 +417,54 @@ export default function Evaluation() {
                     {/* Score Breakdown Pills */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center text-xs">
                       <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                        <span className="text-slate-500 block text-[10px]">Relevance</span>
-                        <span className="font-bold text-slate-900 text-xs">{rev.relevanceScore || 0} / 25</span>
+                        <span className="text-slate-500 block text-[10px]">Correctness</span>
+                        <span className="font-bold text-slate-900 text-xs">{rev.correctnessScore ?? 0} / 100</span>
                       </div>
                       <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                        <span className="text-slate-500 block text-[10px]">Keywords</span>
-                        <span className="font-bold text-slate-900 text-xs">{rev.keywordScore || 0} / 25</span>
+                        <span className="text-slate-500 block text-[10px]">Relevance</span>
+                        <span className="font-bold text-slate-900 text-xs">{rev.relevanceScore ?? 0} / 100</span>
                       </div>
                       <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
                         <span className="text-slate-500 block text-[10px]">Completeness</span>
-                        <span className="font-bold text-slate-900 text-xs">{rev.completenessScore || 0} / 25</span>
+                        <span className="font-bold text-slate-900 text-xs">{rev.completenessScore ?? 0} / 100</span>
                       </div>
                       <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                        <span className="text-slate-500 block text-[10px]">Quality</span>
-                        <span className="font-bold text-slate-900 text-xs">{rev.qualityScore || 0} / 25</span>
+                        <span className="text-slate-500 block text-[10px]">Overall</span>
+                        <span className="font-bold text-slate-900 text-xs">{rev.score ?? 0} / 100</span>
                       </div>
                     </div>
+
+                    {/* Per-question Strengths & Weaknesses */}
+                    {((rev.strengths && rev.strengths.length > 0) || (rev.weaknesses && rev.weaknesses.length > 0)) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        {rev.strengths && rev.strengths.length > 0 && (
+                          <div className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-100 space-y-1">
+                            <span className="font-bold text-emerald-800 block">Strengths</span>
+                            <ul className="list-disc pl-4 space-y-0.5 text-emerald-900">
+                              {rev.strengths.map((s, sIdx) => <li key={sIdx}>{s}</li>)}
+                            </ul>
+                          </div>
+                        )}
+                        {rev.weaknesses && rev.weaknesses.length > 0 && (
+                          <div className="p-3 rounded-xl bg-amber-50/50 border border-amber-100 space-y-1">
+                            <span className="font-bold text-amber-800 block">Weaknesses</span>
+                            <ul className="list-disc pl-4 space-y-0.5 text-amber-900">
+                              {rev.weaknesses.map((w, wIdx) => <li key={wIdx}>{w}</li>)}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Improvement Suggestions */}
+                    {rev.improvements && rev.improvements.length > 0 && (
+                      <div className="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-100 text-xs text-indigo-950 space-y-1">
+                        <span className="font-bold block">Suggested Improvements:</span>
+                        <ul className="list-disc pl-4 space-y-0.5">
+                          {rev.improvements.map((imp, iIdx) => <li key={iIdx}>{imp}</li>)}
+                        </ul>
+                      </div>
+                    )}
 
                     {/* Keyword Coverage Analysis */}
                     <div className="space-y-2">

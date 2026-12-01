@@ -16,9 +16,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import AIModelModal from '../common/AIModelModal';
 import {
-  getEvaluationMode,
-  getSelectedAIModel,
-  AI_MODES,
   testGeminiConnection
 } from '../../services/aiService';
 
@@ -32,15 +29,18 @@ export default function TopNavbar({ onMenuToggle }) {
 
   // AI model state for display badge
   const [isLiveActive, setIsLiveActive] = useState(false);
-  const [modelName, setModelName] = useState('gemini-1.5-flash');
+  const [modelName, setModelName] = useState('openai/gpt-oss-120b');
 
   const updateAIStatus = async () => {
     try {
       const res = await testGeminiConnection();
       if (res && res.success) {
         setIsLiveActive(true);
-        setModelName(res.model || 'Backend AI Service');
+        setModelName(res.model || 'openai/gpt-oss-120b');
         return;
+      }
+      if (res && res.model) {
+        setModelName(res.model);
       }
     } catch (e) {
       // fallback
@@ -53,7 +53,7 @@ export default function TopNavbar({ onMenuToggle }) {
     updateAIStatus();
   }, []);
 
-  const initials = user?.avatarInitials || (user?.name ? user.name.slice(0, 2).toUpperCase() : 'AS');
+  const initials = user?.avatarInitials || (user?.name ? user.name.slice(0, 2).toUpperCase() : 'IP');
 
   const handleSearch = (e) => {
     if (e.key === 'Enter' && searchQuery.trim()) {
@@ -111,14 +111,14 @@ export default function TopNavbar({ onMenuToggle }) {
               <>
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                 <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                <span className="font-bold">Live AI: {modelName}</span>
+                <span className="font-bold">Groq AI: {modelName}</span>
               </>
             ) : (
               <>
                 <Zap className="w-3.5 h-3.5 text-amber-500" />
-                <span>AI Engine: Prototype</span>
+                <span>AI Status: Check Config</span>
                 <span className="text-[10px] bg-blue-600 text-white px-1.5 py-0.5 rounded-md font-bold">
-                  Connect Live
+                  Configure
                 </span>
               </>
             )}
@@ -149,15 +149,17 @@ export default function TopNavbar({ onMenuToggle }) {
                   <div className="flex items-start gap-2.5 p-2 rounded-xl bg-blue-50/60">
                     <Sparkles className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-semibold text-slate-800">Live AI Model Enabled!</div>
-                      <div className="text-[11px] text-slate-500">You can now run interviews with Google Gemini models.</div>
+                      <div className="font-semibold text-slate-800">Groq AI Engine</div>
+                      <div className="text-[11px] text-slate-500">
+                        {isLiveActive ? `Connected (${modelName})` : 'Configure GROQ_API_KEY in ai-service/.env'}
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-start gap-2.5 p-2 rounded-xl hover:bg-slate-50">
                     <Shield className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-semibold text-slate-800">Placement Benchmark</div>
-                      <div className="text-[11px] text-slate-500">Your average score is above 80%!</div>
+                      <div className="font-semibold text-slate-800">MySQL Persistence</div>
+                      <div className="text-[11px] text-slate-500">All interview sessions and evaluations sync to backend.</div>
                     </div>
                   </div>
                 </div>
@@ -178,7 +180,7 @@ export default function TopNavbar({ onMenuToggle }) {
                 {initials}
               </div>
               <div className="hidden sm:flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-800">
-                <span className="max-w-[120px] truncate">{user?.name || 'Ayush Sharma'}</span>
+                <span className="max-w-[120px] truncate">{user?.name || 'Candidate'}</span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
               </div>
             </button>

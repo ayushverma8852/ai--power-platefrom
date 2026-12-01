@@ -8,8 +8,8 @@ class QuestionService:
     async def generate_questions(request: QuestionGenerateRequest) -> List[QuestionItem]:
         provider = get_ai_provider()
         return await provider.generate_questions(
-            technology=request.technology,
-            difficulty=request.difficulty,
-            interview_type=request.interviewType,
+            technology=request.technology.strip(),
+            difficulty=request.difficulty.strip(),
+            interview_type=request.interviewType.strip(),
             number_of_questions=request.numberOfQuestions
         )

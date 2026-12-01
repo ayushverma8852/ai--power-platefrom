@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Trophy,
@@ -29,71 +29,101 @@ import {
   Cell
 } from 'recharts';
 import { useInterview } from '../../context/InterviewContext';
+import { historyService } from '../../services/historyService';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
 import ProgressBar from '../../components/common/ProgressBar';
 
 export default function Performance() {
   const { history } = useInterview();
+  const [analytics, setAnalytics] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [analyticsError, setAnalyticsError] = useState('');
 
-  // Calculate statistics from actual history
-  const totalInterviews = history.length;
-  const scores = history.map(h => h.score || h.overallScore || 0);
-  const avgScore = totalInterviews > 0
-    ? Math.round(scores.reduce((a, b) => a + b, 0) / totalInterviews)
-    : 0;
-  const bestScore = totalInterviews > 0 ? Math.max(...scores) : 0;
-  const totalMinutes = history.reduce((acc, h) => acc + (h.durationMinutes || 15), 0);
+  useEffect(() => {
+    let mounted = true;
+    async function loadAnalytics() {
+      setIsLoading(true);
+      setAnalyticsError('');
+      try {
+        const res = await historyService.getPerformanceAnalytics();
+        if (mounted) setAnalytics(res);
+      } catch (err) {
+        if (mounted) setAnalyticsError(err.message || 'Failed to load performance analytics from backend.');
+      } finally {
+        if (mounted) setIsLoading(false);
+      }
+    }
+    loadAnalytics();
+    return () => { mounted = false; };
+  }, [history.length]);
 
-  // Prepare Score Progression Trend Data (ordered chronologically)
-  const trendData = [...history]
-    .reverse()
-    .map((item, index) => ({
-      name: `Session ${index + 1}`,
-      date: item.date,
-      tech: item.technology,
-      score: item.score || item.overallScore || 0
-    }));
+  const completedHistory = history.filter((h) => !h.status || h.status === 'COMPLETED');
+  const totalInterviews = completedHistory.length;
+  const scores = completedHistory.map((h) => h.score ?? h.overallScore ?? 0);
+  const avgScore = analytics?.overallAverageScore !== undefined
+    ? Math.round(analytics.overallAverageScore)
+    : (totalInterviews > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / totalInterviews) : 0);
+  const bestScore = analytics?.bestScore !== undefined
+    ? analytics.bestScore
+    : (totalInterviews > 0 ? Math.max(...scores) : 0);
+  const totalMinutes = completedHistory.reduce((acc, h) => acc + (h.durationMinutes || 15), 0);
 
-  const displayTrendData = trendData;
+  // Prefer authoritative backend scoreTrend; fall back to completed history
+  const displayTrendData = (analytics?.scoreTrend && analytics.scoreTrend.length > 0)
+    ? analytics.scoreTrend.map((pt, index) => ({
+        name: `Session ${index + 1}`,
+        date: pt.date,
+        tech: pt.technology,
+        score: pt.score ?? 0
+      }))
+    : [...completedHistory].reverse().map((item, index) => ({
+        name: `Session ${index + 1}`,
+        date: item.date,
+        tech: item.technology,
+        score: item.score ?? item.overallScore ?? 0
+      }));
 
-  // Calculate Technology-wise performance from user's actual interviews
+  // Prefer authoritative backend technologyPerformance merged with core stacks
   const techs = ['Java', 'Python', 'JavaScript', 'React', 'SQL'];
-  const techPerformance = techs.map(techName => {
-    const techSessions = history.filter(h => (h.technology || '').toLowerCase() === techName.toLowerCase());
+  const backendTechMap = new Map(
+    (analytics?.technologyPerformance || []).map((t) => [(t.technology || '').toLowerCase(), t])
+  );
+  const techPerformance = techs.map((techName) => {
+    const backendEntry = backendTechMap.get(techName.toLowerCase());
+    if (backendEntry) {
+      return {
+        technology: techName,
+        score: Math.round(backendEntry.averageScore || 0),
+        attempts: backendEntry.interviewsCount || 0
+      };
+    }
+    const techSessions = completedHistory.filter(h => (h.technology || '').toLowerCase() === techName.toLowerCase());
     if (techSessions.length > 0) {
-      const sum = techSessions.reduce((acc, s) => acc + (s.score || s.overallScore || 0), 0);
+      const sum = techSessions.reduce((acc, s) => acc + (s.score ?? s.overallScore ?? 0), 0);
       return {
         technology: techName,
         score: Math.round(sum / techSessions.length),
         attempts: techSessions.length
       };
     }
-    return {
-      technology: techName,
-      score: 0,
-      attempts: 0
-    };
+    return { technology: techName, score: 0, attempts: 0 };
   });
 
-  // Extract user's actual strong and weak topics from session reviews
-  const dynamicStrong = [];
-  const dynamicWeak = [];
-  history.forEach(h => {
-    (h.strengths || []).forEach(s => {
-      if (dynamicStrong.length < 5 && !dynamicStrong.some(item => item.name === s)) {
-        dynamicStrong.push({ name: s, tech: h.technology || 'General', score: Math.min(100, (h.score || 80) + 5), status: 'Strong' });
-      }
-    });
-    (h.areasForImprovement || []).forEach(w => {
-      if (dynamicWeak.length < 5 && !dynamicWeak.some(item => item.name === w)) {
-        dynamicWeak.push({ name: w, tech: h.technology || 'General', score: Math.max(45, (h.score || 70) - 10), status: 'Needs Practice', action: 'Review concept benchmark and model answers' });
-      }
-    });
-  });
-
-  const strongTopics = dynamicStrong;
-  const weakTopics = dynamicWeak;
+  // Authoritative strong & weak topics from MySQL evaluation records
+  const strongTopics = (analytics?.strongTopics || []).map((topic) => ({
+    name: topic,
+    tech: 'Evaluated Topic',
+    score: 80,
+    status: 'Strong (75%+)'
+  }));
+  const weakTopics = (analytics?.weakTopics || []).map((topic) => ({
+    name: topic,
+    tech: 'Evaluated Topic',
+    score: 60,
+    status: 'Needs Practice',
+    action: 'Review missed concepts and practice this topic in a targeted mock interview.'
+  }));
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
@@ -123,13 +153,21 @@ export default function Performance() {
       </div>
 
       {/* KPI Stat Cards */}
+      {analyticsError && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+          {analyticsError}
+        </div>
+      )}
+      {isLoading && !analytics && (
+        <div className="text-xs text-slate-500 font-medium">Loading performance analytics from backend...</div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-1">
           <div className="text-xs font-semibold text-slate-500">Average Score</div>
           <div className="text-3xl font-extrabold text-slate-900">{avgScore}%</div>
-          <div className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1 mt-1">
+          <div className={`text-[11px] font-semibold flex items-center gap-1 mt-1 ${avgScore >= 75 ? 'text-emerald-600' : 'text-slate-500'}`}>
             <TrendingUp className="w-3.5 h-3.5" />
-            <span>Placement readiness benchmark met</span>
+            <span>{totalInterviews === 0 ? 'Complete a mock interview' : avgScore >= 75 ? 'Strong readiness benchmark' : 'Keep practicing to reach 75%+'}</span>
           </div>
         </div>
 

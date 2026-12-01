@@ -10,5 +10,6 @@ import java.util.Optional;
 @Repository
 public interface EvaluationRepository extends JpaRepository<Evaluation, Long> {
     List<Evaluation> findByInterviewId(Long interviewId);
+    List<Evaluation> findByInterviewIdIn(List<Long> interviewIds);
     Optional<Evaluation> findByInterviewIdAndQuestionId(Long interviewId, Long questionId);
 }

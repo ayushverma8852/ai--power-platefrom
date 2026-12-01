@@ -1,11 +1,14 @@
 import axios from 'axios';
 
 // Base API URL pointing to the Spring Boot backend
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+const rawApiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
+const API_BASE_URL = rawApiBaseUrl
+  ? (/^https?:\/\//i.test(rawApiBaseUrl) ? rawApiBaseUrl : `https://${rawApiBaseUrl}`).replace(/\/+$/, '')
+  : 'http://localhost:8080';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 30000,
+  timeout: 120000,
   headers: {
     'Content-Type': 'application/json',
     'Accept': 'application/json'
@@ -39,6 +42,7 @@ api.interceptors.response.use(
         localStorage.removeItem('token');
         localStorage.removeItem('interviewprep_jwt');
         localStorage.removeItem('interviewprep_user');
+        window.dispatchEvent(new CustomEvent('auth:unauthorized'));
       }
       
       const errorMessage =
@@ -47,8 +51,15 @@ api.interceptors.response.use(
         `Server error: ${error.response.status}`;
       return Promise.reject(new Error(errorMessage));
     } else if (error.request) {
-      // Backend server is unreachable or offline
-      return Promise.reject(new Error('Backend server is unreachable. Please verify Spring Boot is running on port 8080.'));
+      // Backend server is unreachable or offline (or blocked by CORS)
+      const isBrowser = typeof window !== 'undefined';
+      const isLocalFrontend = isBrowser && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+      const pointsToLocalBackend = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(API_BASE_URL);
+      const message =
+        !isLocalFrontend && pointsToLocalBackend
+          ? `Backend server is unreachable (${API_BASE_URL}). Set VITE_API_BASE_URL to your deployed backend URL and redeploy the frontend.`
+          : `Backend server is unreachable (${API_BASE_URL}). Please verify the backend is running and CORS allows this origin.`;
+      return Promise.reject(new Error(message));
     } else {
       return Promise.reject(new Error(error.message || 'An unexpected network error occurred.'));
     }

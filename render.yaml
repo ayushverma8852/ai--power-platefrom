@@ -1,5 +1,5 @@
 services:
-  # 1. Python FastAPI AI Service
+  # 1. Python FastAPI AI Service (Groq Production Mode)
   - type: web
     name: interviewprep-ai-service
     env: python
@@ -12,16 +12,18 @@ services:
     envVars:
       - key: APP_NAME
         value: InterviewPrep AI Microservice
+      - key: ENVIRONMENT
+        value: production
       - key: AI_PROVIDER
-        value: mock
+        value: groq
       - key: DEMO_MODE
-        value: "true"
-      - key: GEMINI_API_KEY
+        value: "false"
+      - key: GROQ_API_KEY
         sync: false
-      - key: GEMINI_MODEL
-        value: gemini-1.5-flash
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
 
-  # 2. Spring Boot 3 Backend
+  # 2. Spring Boot 3 Backend (Requires external MySQL 8+ database)
   - type: web
     name: interviewprep-backend
     env: docker
@@ -34,29 +36,19 @@ services:
       - key: SPRING_PROFILES_ACTIVE
         value: prod
       - key: DB_HOST
-        fromDatabase:
-          name: interviewprep-mysql
-          property: host
+        sync: false
       - key: DB_PORT
-        fromDatabase:
-          name: interviewprep-mysql
-          property: port
+        value: "3306"
       - key: DB_NAME
-        fromDatabase:
-          name: interviewprep-mysql
-          property: database
+        value: interviewprep_ai
       - key: DB_USER
-        fromDatabase:
-          name: interviewprep-mysql
-          property: user
+        sync: false
       - key: DB_PASSWORD
-        fromDatabase:
-          name: interviewprep-mysql
-          property: password
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_EXPIRATION_MS
-        value: 86400000
+        value: "86400000"
       - key: AI_SERVICE_URL
         fromService:
           type: web
@@ -75,7 +67,7 @@ services:
     region: oregon
     plan: free
     rootDir: frontend
-    buildCommand: npm install && npm run build
+    buildCommand: npm ci && npm run build
     staticPublishPath: ./dist
     routes:
       - type: rewrite
@@ -83,14 +75,4 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_BASE_URL
-        fromService:
-          type: web
-          name: interviewprep-backend
-          property: host
-
-databases:
-  - name: interviewprep-mysql
-    region: oregon
-    plan: free
-    databaseName: interviewprep_ai
-    user: interview_user
+        sync: false

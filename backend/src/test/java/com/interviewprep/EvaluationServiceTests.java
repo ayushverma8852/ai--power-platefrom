@@ -124,4 +124,32 @@ class EvaluationServiceTests {
         verify(evaluationRepository, times(1)).saveAll(anyList());
         verify(interviewRepository, times(1)).save(testInterview);
     }
+
+    @Test
+    void testEvaluateInterviewDoesNotPersistPartialEvaluationsOnAiFailure() {
+        InterviewQuestion q2 = new InterviewQuestion(testInterview, 2, "Explain HashMap", "Collections", "Intermediate", "hashCode,equals", "Ideal");
+        q2.setId(102L);
+        when(questionRepository.findByInterviewIdOrderByQuestionOrderAsc(10L)).thenReturn(List.of(q1, q2));
+        when(evaluationRepository.findByInterviewId(10L)).thenReturn(List.of());
+
+        InterviewAnswer ans1 = new InterviewAnswer(testInterview, q1, "Threads run concurrently.");
+        when(answerRepository.findByInterviewIdAndQuestionId(10L, 101L)).thenReturn(Optional.of(ans1));
+        when(answerRepository.findByInterviewIdAndQuestionId(10L, 102L)).thenReturn(Optional.empty());
+
+        AiEvaluationResponse okRes = new AiEvaluationResponse();
+        okRes.setScore(85);
+        okRes.setModelAnswer("Ideal thread answer");
+        when(aiServiceClient.evaluateAnswer(eq("Explain Java Threads"), any(), any(), any())).thenReturn(okRes);
+        when(aiServiceClient.evaluateAnswer(eq("Explain HashMap"), any(), any(), any()))
+            .thenThrow(new com.interviewprep.exception.AiServiceException("Groq API unavailable"));
+
+        assertThrows(com.interviewprep.exception.AiServiceException.class, () ->
+            evaluationService.evaluateInterview(testInterview)
+        );
+
+        verify(answerRepository, never()).saveAll(any());
+        verify(evaluationRepository, never()).saveAll(any());
+        verify(interviewRepository, never()).save(any());
+        assertNull(testInterview.getTotalScore());
+    }
 }

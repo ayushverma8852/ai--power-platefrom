@@ -13,10 +13,14 @@ import com.interviewprep.repository.EvaluationRepository;
 import com.interviewprep.repository.InterviewAnswerRepository;
 import com.interviewprep.repository.InterviewQuestionRepository;
 import com.interviewprep.repository.InterviewRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 @Service
 public class EvaluationService {
@@ -26,6 +30,9 @@ public class EvaluationService {
     private final InterviewAnswerRepository answerRepository;
     private final InterviewRepository interviewRepository;
     private final AiServiceClient aiServiceClient;
+
+    @Autowired(required = false)
+    private TransactionTemplate transactionTemplate;
 
     public EvaluationService(
         EvaluationRepository evaluationRepository,
@@ -41,32 +48,64 @@ public class EvaluationService {
         this.aiServiceClient = aiServiceClient;
     }
 
-    @Transactional
+    private <T> T inTransaction(Supplier<T> action) {
+        if (transactionTemplate != null) {
+            return transactionTemplate.execute(status -> action.get());
+        }
+        return action.get();
+    }
+
     public void evaluateInterview(Interview interview) {
         List<InterviewQuestion> questions = questionRepository.findByInterviewIdOrderByQuestionOrderAsc(interview.getId());
         if (questions == null || questions.isEmpty()) {
             throw new BadRequestException("Cannot evaluate an interview with no questions.");
         }
 
-        // Concurrency Guard: Check if all questions are already evaluated to prevent duplicate AI evaluations
+        // Concurrency & Idempotency Guard: if all questions already evaluated, recompute score without calling AI again
         List<Evaluation> existingEvaluations = evaluationRepository.findByInterviewId(interview.getId());
         if (existingEvaluations != null && existingEvaluations.size() == questions.size()) {
             int avgScore = (int) Math.round(existingEvaluations.stream().mapToInt(Evaluation::getScore).average().orElse(0.0));
-            interview.setTotalScore(avgScore);
-            interviewRepository.save(interview);
+            inTransaction(() -> {
+                interview.setTotalScore(avgScore);
+                return interviewRepository.save(interview);
+            });
             return;
         }
 
+        Map<Long, Evaluation> existingByQuestionId = new HashMap<>();
+        if (existingEvaluations != null) {
+            for (Evaluation ev : existingEvaluations) {
+                if (ev.getQuestion() != null) {
+                    existingByQuestionId.put(ev.getQuestion().getId(), ev);
+                }
+            }
+        }
+
+        List<InterviewAnswer> pendingAnswersToSave = new ArrayList<>();
         List<Evaluation> evaluationsToSave = new ArrayList<>();
         int totalScoreAccumulator = 0;
         int evaluatedCount = 0;
 
+        // Perform all external AI calls OUTSIDE any open database transaction
         for (InterviewQuestion question : questions) {
-            InterviewAnswer answer = answerRepository.findByInterviewIdAndQuestionId(interview.getId(), question.getId())
-                .orElseGet(() -> {
-                    InterviewAnswer fallbackAnswer = new InterviewAnswer(interview, question, "[No response provided]");
-                    return answerRepository.save(fallbackAnswer);
-                });
+            Evaluation existingEval = existingByQuestionId.get(question.getId());
+            if (existingEval != null) {
+                totalScoreAccumulator += existingEval.getScore();
+                evaluatedCount++;
+                continue;
+            }
+
+            Optional<InterviewAnswer> existingAnswerOpt = answerRepository.findByInterviewIdAndQuestionId(
+                interview.getId(), question.getId()
+            );
+            InterviewAnswer answer;
+            boolean isNewFallback = false;
+            if (existingAnswerOpt.isPresent()) {
+                answer = existingAnswerOpt.get();
+            } else {
+                answer = new InterviewAnswer(interview, question, "[No response provided]");
+                isNewFallback = true;
+            }
 
             List<String> concepts = question.getExpectedConcepts() != null && !question.getExpectedConcepts().isBlank()
                 ? Arrays.asList(question.getExpectedConcepts().split(","))
@@ -83,9 +122,11 @@ public class EvaluationService {
                 throw new IllegalStateException("AI evaluation failed or returned null score for question id: " + question.getId());
             }
 
-            Evaluation evaluation = evaluationRepository.findByInterviewIdAndQuestionId(interview.getId(), question.getId())
-                .orElse(new Evaluation());
+            if (isNewFallback) {
+                pendingAnswersToSave.add(answer);
+            }
 
+            Evaluation evaluation = new Evaluation();
             evaluation.setInterview(interview);
             evaluation.setQuestion(question);
             evaluation.setAnswer(answer);
@@ -111,12 +152,22 @@ public class EvaluationService {
             throw new IllegalStateException("Evaluation incomplete: expected " + questions.size() + " evaluated answers but got " + evaluatedCount);
         }
 
-        // Save all evaluations transactionally
-        evaluationRepository.saveAll(evaluationsToSave);
+        final int avgScore = evaluatedCount > 0
+            ? (int) Math.round((double) totalScoreAccumulator / evaluatedCount)
+            : 0;
 
-        int avgScore = evaluatedCount > 0 ? (totalScoreAccumulator / evaluatedCount) : 0;
-        interview.setTotalScore(avgScore);
-        interviewRepository.save(interview);
+        // Persist answers, evaluations, and total score in a single short atomic transaction
+        inTransaction(() -> {
+            if (!pendingAnswersToSave.isEmpty()) {
+                answerRepository.saveAll(pendingAnswersToSave);
+            }
+            if (!evaluationsToSave.isEmpty()) {
+                evaluationRepository.saveAll(evaluationsToSave);
+            }
+            interview.setTotalScore(avgScore);
+            interviewRepository.save(interview);
+            return null;
+        });
     }
 
     @Transactional(readOnly = true)
@@ -125,7 +176,7 @@ public class EvaluationService {
             .orElseThrow(() -> new ResourceNotFoundException("Interview not found with id: " + interviewId));
 
         if (!interview.getUser().getId().equals(userId)) {
-            throw new BadRequestException("Unauthorized access to interview results.");
+            throw new AccessDeniedException("Unauthorized access to interview results.");
         }
 
         List<Evaluation> evaluations = evaluationRepository.findByInterviewId(interviewId);
@@ -147,6 +198,7 @@ public class EvaluationService {
             qd.setQuestionId(eval.getQuestion().getId());
             qd.setQuestionText(eval.getQuestion().getQuestionText());
             qd.setTopic(eval.getQuestion().getTopic());
+            qd.setDifficulty(eval.getQuestion().getDifficulty());
             qd.setStudentAnswer(eval.getAnswer().getStudentAnswer());
             qd.setModelAnswer(eval.getModelAnswer());
             qd.setScore(eval.getScore());

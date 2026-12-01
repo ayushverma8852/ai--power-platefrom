@@ -8,6 +8,12 @@ public class UserResponse {
     private String email;
     private String fullName;
     private String role;
+    private String targetRole;
+    private String experienceLevel;
+    private String college;
+    private String degree;
+    private String graduationYear;
+    private String bio;
 
     public UserResponse() {}
 
@@ -20,13 +26,20 @@ public class UserResponse {
     }
 
     public static UserResponse fromEntity(User user) {
-        return new UserResponse(
+        UserResponse dto = new UserResponse(
             user.getId(),
             user.getUsername(),
             user.getEmail(),
             user.getFullName(),
             user.getRole()
         );
+        dto.setTargetRole(user.getTargetRole());
+        dto.setExperienceLevel(user.getExperienceLevel());
+        dto.setCollege(user.getCollege());
+        dto.setDegree(user.getDegree());
+        dto.setGraduationYear(user.getGraduationYear());
+        dto.setBio(user.getBio());
+        return dto;
     }
 
     public Long getId() { return id; }
@@ -43,4 +56,22 @@ public class UserResponse {
 
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
+
+    public String getTargetRole() { return targetRole; }
+    public void setTargetRole(String targetRole) { this.targetRole = targetRole; }
+
+    public String getExperienceLevel() { return experienceLevel; }
+    public void setExperienceLevel(String experienceLevel) { this.experienceLevel = experienceLevel; }
+
+    public String getCollege() { return college; }
+    public void setCollege(String college) { this.college = college; }
+
+    public String getDegree() { return degree; }
+    public void setDegree(String degree) { this.degree = degree; }
+
+    public String getGraduationYear() { return graduationYear; }
+    public void setGraduationYear(String graduationYear) { this.graduationYear = graduationYear; }
+
+    public String getBio() { return bio; }
+    public void setBio(String bio) { this.bio = bio; }
 }

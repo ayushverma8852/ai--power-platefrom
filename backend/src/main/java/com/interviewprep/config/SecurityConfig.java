@@ -55,8 +55,10 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(
-                    "/api/auth/**",
+                    "/api/auth/login",
+                    "/api/auth/register",
                     "/api/health",
+                    "/api/ready",
                     "/health",
                     "/favicon.ico",
                     "/error"
@@ -74,6 +76,8 @@ public class SecurityConfig {
         List<String> origins = Arrays.stream(allowedOrigins.split(","))
             .map(String::trim)
             .filter(origin -> !origin.isEmpty() && !origin.equals("*"))
+            .map(origin -> (origin.startsWith("http://") || origin.startsWith("https://")) ? origin : "https://" + origin)
+            .map(origin -> origin.replaceAll("/+$", ""))
             .toList();
 
         configuration.setAllowedOrigins(origins);

@@ -7,8 +7,8 @@ class EvaluationService:
     async def evaluate_answer(request: EvaluationRequest) -> EvaluationResponse:
         provider = get_ai_provider()
         return await provider.evaluate_answer(
-            question=request.question,
+            question=request.question.strip(),
             expected_concepts=request.expectedConcepts,
             student_answer=request.studentAnswer,
-            technology=request.technology
+            technology=request.technology.strip() if request.technology else "General"
         )

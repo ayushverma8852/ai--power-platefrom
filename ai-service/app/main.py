@@ -17,18 +17,26 @@ logger = logging.getLogger("ai_service")
 async def lifespan(app: FastAPI):
     logger.info("==================================================")
     logger.info("InterviewPrep AI Microservice Starting Up")
-    logger.info(f"Environment: {settings.ENVIRONMENT}")
-    logger.info(f"AI Provider: {settings.AI_PROVIDER}")
-    logger.info(f"Demo / Transparent Mock Mode: {settings.DEMO_MODE}")
+    logger.info("Environment: %s", settings.ENVIRONMENT)
+    logger.info("AI Provider: %s", settings.AI_PROVIDER)
+    logger.info("Active Model: %s", settings.active_model_name())
+    logger.info("Demo Mode: %s", settings.DEMO_MODE)
     logger.info("==================================================")
-    # Validate provider initialization at application startup
+
+    from app.services.ai_provider import get_ai_provider, AIProviderConfigurationError
+
     try:
-        from app.services.ai_provider import get_ai_provider
         provider = get_ai_provider()
-        logger.info(f"AI provider initialized and validated: {provider.__class__.__name__}")
+        logger.info("AI provider initialized and validated: %s", provider.__class__.__name__)
+    except AIProviderConfigurationError as e:
+        if (settings.ENVIRONMENT or "").lower().strip() == "production":
+            logger.error("Startup validation failed for AI provider in production: %s", e)
+            raise RuntimeError(f"AI Provider configuration failed validation at startup: {e}") from e
+        logger.warning("AI service started without valid API key: %s", e)
     except Exception as e:
-        logger.error(f"Startup validation failed for AI provider: {e}")
+        logger.error("Startup validation failed for AI provider: %s", e)
         raise RuntimeError(f"AI Provider configuration failed validation at startup: {e}") from e
+
     yield
     logger.info("InterviewPrep AI Microservice Shutting Down...")
 
@@ -57,6 +65,7 @@ app.include_router(evaluation_router)
 
 @app.get("/")
 async def root():
+    config_error = settings.get_configuration_error()
     return {
         "service": settings.APP_NAME,
         "version": settings.APP_VERSION,
@@ -69,6 +78,9 @@ async def root():
             "openapi": "/openapi.json"
         },
         "provider": settings.AI_PROVIDER,
+        "model": settings.active_model_name(),
+        "configured": config_error is None,
+        "configError": config_error,
         "demoMode": settings.DEMO_MODE
     }
 

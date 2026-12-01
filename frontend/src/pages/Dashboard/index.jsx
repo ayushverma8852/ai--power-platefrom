@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Play,
@@ -20,19 +20,31 @@ import {
   ArrowRight,
   Sparkles,
   Trophy,
-  ExternalLink
+  ExternalLink,
+  AlertCircle
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useInterview } from '../../context/InterviewContext';
+import { checkAiServiceStatus } from '../../services/aiService';
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { history, startInterview, loadEvaluation } = useInterview();
+  const { history, startInterview, fetchAndLoadEvaluation } = useInterview();
+  const [aiStatus, setAiStatus] = useState(null);
 
-  // Dynamic metrics from actual interview history
-  const totalInterviews = history.length;
-  const scores = history.map((h) => h.score || h.overallScore || 0);
+  useEffect(() => {
+    let mounted = true;
+    checkAiServiceStatus().then((res) => {
+      if (mounted) setAiStatus(res);
+    });
+    return () => { mounted = false; };
+  }, []);
+
+  // Dynamic metrics from completed interview history
+  const completedHistory = history.filter((h) => !h.status || h.status === 'COMPLETED');
+  const totalInterviews = completedHistory.length;
+  const scores = completedHistory.map((h) => h.score ?? h.overallScore ?? 0);
   const avgScore =
     totalInterviews > 0
       ? Math.round(scores.reduce((a, b) => a + b, 0) / totalInterviews)
@@ -41,7 +53,7 @@ export default function Dashboard() {
   const activeDays = totalInterviews > 0 ? Math.min(totalInterviews, 5) : 0;
 
   // Dynamic Score Progression for Dashboard chart (last 5 completed interviews)
-  const recentSessions = [...history].reverse().slice(-5);
+  const recentSessions = [...completedHistory].reverse().slice(-5);
   const chartPoints = recentSessions.map((item, idx) => {
     const totalPoints = recentSessions.length;
     const x = totalPoints === 1 ? 175 : 60 + idx * (235 / (totalPoints - 1));
@@ -79,15 +91,36 @@ export default function Dashboard() {
     }
   };
 
-  const handleViewReport = (item) => {
-    loadEvaluation(item);
-    navigate('/evaluation');
+  const handleViewReport = async (item) => {
+    try {
+      await fetchAndLoadEvaluation(item);
+      navigate('/evaluation');
+    } catch (err) {
+      setStartError(err.message || 'Failed to load evaluation report.');
+    }
   };
 
   const recentHistory = history.slice(0, 4);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
+      {aiStatus && !aiStatus.success && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+            <div>
+              <span className="font-bold">AI Configuration Issue: </span>
+              <span>{aiStatus.error}</span>
+            </div>
+          </div>
+          <Link
+            to="/settings"
+            className="text-xs font-bold text-rose-700 hover:underline shrink-0"
+          >
+            Check AI Settings
+          </Link>
+        </div>
+      )}
       {/* 1. Welcome Hero Banner with AI Assistant Graphic */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#e8f2fe] via-[#edf5ff] to-[#e4effe] p-6 sm:p-8 border border-blue-100/80 shadow-xs">
         <div className="flex flex-col md:flex-row items-center justify-between gap-6">

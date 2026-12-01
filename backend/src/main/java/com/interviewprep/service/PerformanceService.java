@@ -46,7 +46,7 @@ public class PerformanceService {
         }
 
         summary.setRecentInterviews(
-            interviews.stream().limit(5).map(InterviewResponse::fromEntity).collect(Collectors.toList())
+            interviews.stream().limit(5).map(InterviewResponse::fromEntitySummary).collect(Collectors.toList())
         );
 
         Map<String, List<Integer>> techScores = new HashMap<>();
@@ -112,14 +112,15 @@ public class PerformanceService {
         });
         analytics.setTechnologyPerformance(techList);
 
-        // Strong vs Weak topics from individual evaluations
+        // Strong vs Weak topics from individual evaluations (single batch query, avoids N+1)
         Map<String, List<Integer>> topicScores = new HashMap<>();
-        for (Interview i : completed) {
-            List<Evaluation> evals = evaluationRepository.findByInterviewId(i.getId());
-            for (Evaluation e : evals) {
-                if (e.getQuestion() != null && e.getQuestion().getTopic() != null) {
-                    topicScores.computeIfAbsent(e.getQuestion().getTopic(), k -> new ArrayList<>()).add(e.getScore());
-                }
+        List<Long> completedIds = completed.stream().map(Interview::getId).collect(Collectors.toList());
+        List<Evaluation> allEvals = completedIds.isEmpty()
+            ? Collections.emptyList()
+            : evaluationRepository.findByInterviewIdIn(completedIds);
+        for (Evaluation e : allEvals) {
+            if (e.getQuestion() != null && e.getQuestion().getTopic() != null) {
+                topicScores.computeIfAbsent(e.getQuestion().getTopic(), k -> new ArrayList<>()).add(e.getScore());
             }
         }
 

@@ -6,7 +6,7 @@
 
 import api from './api';
 
-const DEFAULT_GEMINI_MODEL = 'gemini-1.5-flash';
+export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
 
 export const AI_MODES = {
   LIVE_AI: 'live_ai',
@@ -14,7 +14,16 @@ export const AI_MODES = {
 };
 
 export function getSelectedAIModel() {
-  return localStorage.getItem('interviewprep_selected_model') || DEFAULT_GEMINI_MODEL;
+  const saved = localStorage.getItem('interviewprep_selected_model');
+  if (
+    !saved ||
+    saved.startsWith('gemini-') ||
+    saved === 'llama-3.3-70b-versatile' ||
+    saved === 'llama-3.1-8b-instant'
+  ) {
+    return DEFAULT_GROQ_MODEL;
+  }
+  return saved;
 }
 
 export function setSelectedAIModel(modelName) {
@@ -30,26 +39,55 @@ export function setEvaluationMode(mode) {
 }
 
 /**
- * Check backend and AI microservice health status via Spring Boot API
+ * Check backend and AI microservice (Groq) health & configuration status via Spring Boot API
  */
-export async function testGeminiConnection() {
+export async function checkAiServiceStatus() {
   try {
     const response = await api.get('/api/health');
-    if (response.data && response.data.status === 'UP') {
+    const data = response.data;
+    if (!data || data.status !== 'UP') {
       return {
-        success: true,
-        model: getSelectedAIModel(),
-        message: 'Connected to backend service. AI operations are processed securely via FastAPI microservice.'
+        success: false,
+        configured: false,
+        error: 'Backend health check returned non-OK status.'
       };
     }
+
+    const aiService = data.aiService;
+    if (!aiService) {
+      return {
+        success: false,
+        configured: false,
+        error: 'Backend did not report AI microservice status.'
+      };
+    }
+
+    if (aiService.status === 'DOWN' || aiService.ready === false || aiService.configured === false) {
+      return {
+        success: false,
+        configured: Boolean(aiService.configured),
+        provider: aiService.provider || 'groq',
+        model: aiService.model || DEFAULT_GROQ_MODEL,
+        error: aiService.configError || 'GROQ_API_KEY is missing in your ai-service/.env file.'
+      };
+    }
+
     return {
-      success: false,
-      error: 'Backend health check returned non-OK status.'
+      success: true,
+      configured: true,
+      provider: aiService.provider || 'groq',
+      model: aiService.model || DEFAULT_GROQ_MODEL,
+      message: `Connected to ${aiService.provider || 'groq'} (${aiService.model || DEFAULT_GROQ_MODEL}) via Spring Boot & FastAPI.`
     };
   } catch (error) {
     return {
       success: false,
+      configured: false,
       error: error.message || 'Cannot connect to backend server. Make sure Spring Boot is running on port 8080.'
     };
   }
+}
+
+export async function testGeminiConnection() {
+  return checkAiServiceStatus();
 }

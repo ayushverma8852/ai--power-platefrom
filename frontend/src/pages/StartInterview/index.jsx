@@ -27,6 +27,7 @@ import AIModelModal from '../../components/common/AIModelModal';
 import {
   getEvaluationMode,
   getSelectedAIModel,
+  checkAiServiceStatus,
   AI_MODES
 } from '../../services/aiService';
 
@@ -163,8 +164,9 @@ export default function StartInterview() {
   const [showAIModal, setShowAIModal] = useState(false);
 
   // Status for AI Evaluator
-  const [isLiveActive, setIsLiveActive] = useState(false);
-  const [liveModelName, setLiveModelName] = useState('gemini-1.5-flash');
+  const [isLiveActive, setIsLiveActive] = useState(true);
+  const [liveModelName, setLiveModelName] = useState('openai/gpt-oss-120b');
+  const [aiStatus, setAiStatus] = useState(null);
   const [isStarting, setIsStarting] = useState(false);
   const [launchError, setLaunchError] = useState('');
 
@@ -172,6 +174,10 @@ export default function StartInterview() {
     const mode = getEvaluationMode();
     setIsLiveActive(mode === AI_MODES.LIVE_AI);
     setLiveModelName(getSelectedAIModel());
+    checkAiServiceStatus().then((res) => {
+      setAiStatus(res);
+      if (res?.model) setLiveModelName(res.model);
+    });
   };
 
   useEffect(() => {
@@ -236,6 +242,13 @@ export default function StartInterview() {
           )}
         </button>
       </div>
+
+      {aiStatus && !aiStatus.success && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-center gap-3 text-amber-900 text-sm">
+          <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+          <span>{aiStatus.error}</span>
+        </div>
+      )}
 
       {launchError && (
         <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center gap-3 text-rose-700 text-sm">
@@ -481,12 +494,12 @@ export default function StartInterview() {
                   {isLiveActive ? (
                     <>
                       <Sparkles className="w-4 h-4 text-emerald-400" />
-                      <span>Live Gemini Model ({liveModelName})</span>
+                      <span>Groq Live AI ({liveModelName})</span>
                     </>
                   ) : (
                     <>
                       <ShieldCheck className="w-4 h-4 text-amber-400" />
-                      <span>Deterministic Prototype Engine</span>
+                      <span>Backend AI Engine ({liveModelName})</span>
                     </>
                   )}
                 </span>
@@ -499,9 +512,7 @@ export default function StartInterview() {
                 </button>
               </div>
               <p className="leading-relaxed text-slate-300">
-                {isLiveActive
-                  ? 'Real-time generative LLM analysis powered directly by Google Gemini.'
-                  : 'Instant deterministic scoring analyzing Relevance, Keyword Coverage, Completeness, and Quality.'}
+                Real-time interview question generation and answer evaluation powered by Groq via Spring Boot &amp; FastAPI.
               </p>
             </div>
 

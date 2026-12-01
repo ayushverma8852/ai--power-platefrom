@@ -3,9 +3,25 @@ import json
 import uuid
 import httpx
 from typing import List, Dict, Any, Optional
-from app.config.settings import settings
+from app.config.settings import settings, is_valid_api_key
 from app.models.question import QuestionItem
 from app.models.evaluation import EvaluationResponse
+
+
+class AIProviderConfigurationError(ValueError):
+    """Raised when the configured AI provider is missing required credentials."""
+
+
+class AIProviderAuthError(RuntimeError):
+    """Raised when the upstream AI provider rejects authentication (401/403)."""
+
+
+class AIProviderRateLimitError(RuntimeError):
+    """Raised when the upstream AI provider enforces rate limiting (429)."""
+
+
+class AIProviderError(RuntimeError):
+    """Raised when the upstream AI provider fails, times out, or returns invalid output."""
 
 
 # Seed Knowledge Base for Realistic Mock Generation
@@ -559,19 +575,308 @@ Return ONLY raw JSON with no markdown wrapping."""
             raise RuntimeError(f"Gemini evaluation validation failed: {e}") from e
 
 
+def _strip_markdown_fences(raw_text: str) -> str:
+    text = raw_text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    return text
+
+
+def _ensure_str_list(value: Any) -> List[str]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    text = str(value).strip()
+    return [text] if text else []
+
+
+class GroqAIProvider(BaseAIProvider):
+    """
+    Live Groq Cloud LLM API provider (OpenAI-compatible Chat Completions endpoint).
+    Uses official Groq endpoint https://api.groq.com/openai/v1/chat/completions.
+    Does NOT use silent mock fallback: raises typed errors on configuration or API failures.
+    """
+
+    DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
+    DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+    def __init__(
+        self,
+        api_key: Optional[str],
+        model_name: str = DEFAULT_MODEL,
+        base_url: str = DEFAULT_BASE_URL,
+        timeout: float = 35.0,
+        client: Optional[httpx.AsyncClient] = None,
+    ):
+        if not is_valid_api_key(api_key):
+            raise AIProviderConfigurationError(
+                "GROQ_API_KEY is missing in your ai-service/.env file."
+            )
+        self.api_key = api_key.strip()
+        self.model_name = (model_name or self.DEFAULT_MODEL).strip()
+        self.base_url = (base_url or self.DEFAULT_BASE_URL).strip().rstrip("/")
+        self.timeout = timeout
+        self._custom_client = client
+
+    async def _chat_completion_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.3,
+        max_tokens: int = 2500,
+    ) -> Any:
+        url = f"{self.base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+        }
+
+        async def _call(cli: httpx.AsyncClient) -> httpx.Response:
+            return await cli.post(url, headers=headers, json=payload)
+
+        try:
+            if self._custom_client:
+                res = await _call(self._custom_client)
+            else:
+                async with httpx.AsyncClient(timeout=self.timeout) as cli:
+                    res = await _call(cli)
+        except httpx.TimeoutException as e:
+            raise AIProviderError("Groq API request timed out. Please try again.") from e
+        except httpx.RequestError as e:
+            raise AIProviderError(f"Unable to reach Groq API service: {e.__class__.__name__}") from e
+
+        if res.status_code in (401, 403):
+            raise AIProviderAuthError(
+                "Invalid GROQ_API_KEY: Groq API authentication failed. Please check ai-service/.env."
+            )
+
+        if res.status_code == 429:
+            raise AIProviderRateLimitError(
+                "Groq API rate limit exceeded. Please wait a moment and try again."
+            )
+
+        if res.status_code != 200:
+            err_msg = f"Groq API returned HTTP {res.status_code}"
+            try:
+                err_body = res.json()
+                if isinstance(err_body, dict) and isinstance(err_body.get("error"), dict):
+                    msg = err_body["error"].get("message")
+                    if msg:
+                        err_msg = f"Groq API error ({res.status_code}): {msg}"
+            except Exception:
+                pass
+            raise AIProviderError(err_msg)
+
+        try:
+            body = res.json()
+            content = body["choices"][0]["message"]["content"]
+            cleaned = _strip_markdown_fences(content)
+            return json.loads(cleaned)
+        except Exception as e:
+            raise AIProviderError(f"Failed to parse Groq API response as JSON: {e}") from e
+
+    async def generate_questions(
+        self, technology: str, difficulty: str, interview_type: str, number_of_questions: int
+    ) -> List[QuestionItem]:
+        system_prompt = (
+            "You are a Principal Software Engineer conducting technical and behavioral interviews. "
+            "Always respond with valid JSON only, containing a top-level 'questions' array. "
+            "Every questionText MUST be a complete, clear, well-formed interview question (never just a topic title or single phrase)."
+        )
+        user_prompt = f"""Generate exactly {number_of_questions} unique {difficulty}-level interview questions for {technology} in a {interview_type} interview round.
+
+Difficulty calibration:
+- Beginner: core definitions, fundamentals, basic syntax/usage with simple examples.
+- Intermediate: internal mechanisms, real-world debugging, memory/performance trade-offs, design patterns.
+- Advanced: deep runtime/engine internals, concurrency, scalability, failure modes, distributed architecture.
+
+Interview type rules:
+- Technical: focus strictly on {technology} concepts, internals, and problem-solving.
+- HR: focus on behavioral, teamwork, conflict resolution, and ownership scenarios (STAR method) relevant to a {technology} role.
+- Mixed: include a balanced mix of {technology} technical questions and behavioral HR questions.
+
+Return ONLY a JSON object with this exact structure:
+{{
+  "questions": [
+    {{
+      "questionId": "q-1",
+      "questionText": "Complete, specific interview question ending with a question mark or clear prompt.",
+      "topic": "Concise topic name",
+      "difficulty": "{difficulty}",
+      "expectedConcepts": ["concept1", "concept2", "concept3", "concept4"],
+      "sampleIdealAnswer": "Comprehensive benchmark ideal answer covering the expected concepts."
+    }}
+  ]
+}}
+
+Requirements:
+- Return exactly {number_of_questions} distinct items in 'questions'.
+- Do NOT repeat or paraphrase the same question twice.
+- Do NOT output bare topic names like 'Mutability' as questionText; write full questions."""
+
+        parsed = await self._chat_completion_json(system_prompt, user_prompt, temperature=0.4, max_tokens=3000)
+
+        if isinstance(parsed, dict) and isinstance(parsed.get("questions"), list):
+            raw_list = parsed["questions"]
+        elif isinstance(parsed, list):
+            raw_list = parsed
+        else:
+            raise AIProviderError("Groq API did not return a 'questions' list.")
+
+        items: List[QuestionItem] = []
+        seen_questions = set()
+        for q in raw_list:
+            if not isinstance(q, dict):
+                continue
+            question_text = str(q.get("questionText") or "").strip()
+            if len(question_text) < 15 or " " not in question_text:
+                continue
+
+            normalized_q = " ".join(question_text.lower().split())
+            if normalized_q in seen_questions:
+                continue
+            seen_questions.add(normalized_q)
+
+            topic = str(q.get("topic") or technology).strip()
+            q_difficulty = str(q.get("difficulty") or difficulty).strip()
+            expected_concepts = _ensure_str_list(q.get("expectedConcepts"))
+            sample_answer = q.get("sampleIdealAnswer")
+            sample_answer_str = str(sample_answer).strip() if sample_answer else None
+
+            items.append(
+                QuestionItem.model_validate({
+                    "questionId": str(q.get("questionId") or f"q-{uuid.uuid4().hex[:8]}"),
+                    "questionText": question_text,
+                    "topic": topic,
+                    "difficulty": q_difficulty,
+                    "expectedConcepts": expected_concepts,
+                    "sampleIdealAnswer": sample_answer_str,
+                })
+            )
+            if len(items) >= number_of_questions:
+                break
+
+        if not items:
+            raise AIProviderError("Groq API generated zero valid complete interview questions.")
+
+        return items
+
+    async def evaluate_answer(
+        self, question: str, expected_concepts: List[str], student_answer: str, technology: str
+    ) -> EvaluationResponse:
+        system_prompt = (
+            "You are a Principal Software Engineer objectively grading a candidate's interview answer. "
+            "Always respond with a single valid JSON object. Never fabricate scores; grade strictly on technical accuracy, relevance, and completeness."
+        )
+        candidate_text = student_answer.strip() if student_answer and student_answer.strip() else "[No response provided]"
+        user_prompt = f"""Evaluate this {technology} interview response.
+
+Question: {question}
+Expected Concepts / Criteria: {expected_concepts}
+Candidate Answer: {candidate_text}
+
+Scoring rules:
+- If the candidate answer is empty or '[No response provided]', score, correctness, relevance, and completeness MUST be 0, matchedConcepts MUST be [], and missingConcepts MUST list the missed expected concepts.
+- Otherwise, grade strictly from 0 to 100 based on technical accuracy, completeness, and depth.
+
+Return ONLY a JSON object with these exact keys:
+{{
+  "score": <integer 0-100>,
+  "correctness": <integer 0-100>,
+  "relevance": <integer 0-100>,
+  "completeness": <integer 0-100>,
+  "strengths": ["specific strength 1", "specific strength 2"],
+  "weaknesses": ["specific weakness or technical gap 1"],
+  "matchedConcepts": ["expected concepts accurately demonstrated"],
+  "missingConcepts": ["expected concepts omitted or explained inaccurately"],
+  "improvements": ["concrete suggestion to improve the answer"],
+  "modelAnswer": "A complete, accurate, well-structured benchmark answer to the question.",
+  "explanation": "Clear explanation of what was correct, what was wrong or missing, and why this score was awarded."
+}}"""
+
+        parsed = await self._chat_completion_json(system_prompt, user_prompt, temperature=0.2, max_tokens=2000)
+
+        if not isinstance(parsed, dict):
+            raise AIProviderError(f"Expected JSON object from Groq evaluation, got {type(parsed).__name__}")
+
+        required_fields = ["score", "correctness", "relevance", "completeness", "modelAnswer"]
+        missing_fields = [f for f in required_fields if f not in parsed or parsed[f] is None]
+        if missing_fields:
+            raise AIProviderError(
+                f"Incomplete Groq evaluation response: missing required fields: {', '.join(missing_fields)}"
+            )
+
+        model_answer = str(parsed["modelAnswer"]).strip()
+        if not model_answer:
+            raise AIProviderError("Incomplete Groq evaluation response: 'modelAnswer' is empty.")
+
+        missing = _ensure_str_list(parsed.get("missingConcepts", parsed.get("missedConcepts")))
+        improvements = _ensure_str_list(parsed.get("improvements", parsed.get("improvementSuggestions")))
+        strengths = _ensure_str_list(parsed.get("strengths"))
+        weaknesses = _ensure_str_list(parsed.get("weaknesses"))
+        matched_concepts = _ensure_str_list(parsed.get("matchedConcepts"))
+        explanation = str(parsed.get("explanation") or "").strip()
+
+        try:
+            return EvaluationResponse.model_validate({
+                "score": parsed["score"],
+                "correctness": parsed["correctness"],
+                "relevance": parsed["relevance"],
+                "completeness": parsed["completeness"],
+                "strengths": strengths,
+                "weaknesses": weaknesses,
+                "missingConcepts": missing,
+                "missedConcepts": missing,
+                "matchedConcepts": matched_concepts,
+                "improvements": improvements,
+                "improvementSuggestions": improvements,
+                "modelAnswer": model_answer,
+                "explanation": explanation,
+                "provider": "groq",
+            })
+        except Exception as e:
+            raise AIProviderError(f"Groq evaluation validation failed: {e}") from e
+
+
 def get_ai_provider() -> BaseAIProvider:
     """Factory to retrieve configured AI provider based on environment variables"""
+    if not is_valid_api_key(settings.GROQ_API_KEY):
+        settings.refresh_from_dotenv_if_needed()
     provider_type = settings.AI_PROVIDER.lower().strip()
+
+    if provider_type == "groq":
+        return GroqAIProvider(
+            api_key=settings.GROQ_API_KEY,
+            model_name=settings.GROQ_MODEL,
+            base_url=settings.GROQ_BASE_URL,
+            timeout=settings.GROQ_TIMEOUT_SECONDS,
+        )
 
     if provider_type == "gemini":
         if not settings.GEMINI_API_KEY or not settings.GEMINI_API_KEY.strip():
             raise ValueError(
                 "AI_PROVIDER is set to 'gemini' but GEMINI_API_KEY is not configured. "
-                "Provide a valid GEMINI_API_KEY in environment or switch AI_PROVIDER to 'mock'."
+                "Provide a valid GEMINI_API_KEY in environment or switch AI_PROVIDER to 'groq'."
             )
         return GeminiAIProvider(api_key=settings.GEMINI_API_KEY, model_name=settings.GEMINI_MODEL)
 
     if provider_type == "mock":
         return MockAIProvider()
 
-    raise ValueError(f"Unknown AI_PROVIDER '{settings.AI_PROVIDER}'. Supported: 'mock', 'gemini'.")
+    raise ValueError(f"Unknown AI_PROVIDER '{settings.AI_PROVIDER}'. Supported: 'groq', 'gemini', 'mock'.")

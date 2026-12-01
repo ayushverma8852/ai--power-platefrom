@@ -19,12 +19,12 @@ function formatUserData(rawUser) {
     name,
     fullName: rawUser.fullName || name,
     avatarInitials: rawUser.avatarInitials || initials,
-    targetRole: rawUser.targetRole || 'Full Stack & Software Developer',
-    experienceLevel: rawUser.experienceLevel || 'Entry Level (0-1 yrs)',
-    college: rawUser.college || 'Apex Institute of Technology',
-    degree: rawUser.degree || 'B.Tech in Computer Science & Engineering',
-    graduationYear: rawUser.graduationYear || '2027',
-    bio: rawUser.bio || 'Computer Science student passionate about technical interview preparation, algorithms, Java, Python, React, and building scalable modern web apps.',
+    targetRole: rawUser.targetRole || '',
+    experienceLevel: rawUser.experienceLevel || '',
+    college: rawUser.college || '',
+    degree: rawUser.degree || '',
+    graduationYear: rawUser.graduationYear || '',
+    bio: rawUser.bio || '',
     preferredTech: rawUser.preferredTech || ['Java', 'Python', 'JavaScript', 'React', 'SQL']
   };
 }
@@ -43,7 +43,7 @@ export function AuthProvider({ children }) {
   const [authError, setAuthError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
 
-  // Validate session on mount against Spring Boot backend
+  // Validate session on mount against Spring Boot backend and handle mid-session 401 expirations
   useEffect(() => {
     let isMounted = true;
     async function verifySession() {
@@ -52,11 +52,7 @@ export function AuthProvider({ children }) {
         try {
           const profile = await authService.getCurrentUser();
           if (isMounted) {
-            if (profile) {
-              setUser(formatUserData(profile));
-            } else {
-              setUser(null);
-            }
+            setUser(profile ? formatUserData(profile) : null);
           }
         } catch (err) {
           if (isMounted) {
@@ -71,8 +67,19 @@ export function AuthProvider({ children }) {
       if (isMounted) setIsLoading(false);
     }
 
+    const handleUnauthorized = () => {
+      if (isMounted) {
+        setUser(null);
+        setAuthError('Your session has expired. Please sign in again.');
+      }
+    };
+
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
     verifySession();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+      window.removeEventListener('auth:unauthorized', handleUnauthorized);
+    };
   }, []);
 
   // Sync to localStorage whenever user state changes
@@ -144,15 +151,13 @@ export function AuthProvider({ children }) {
         username: cleanUsername,
         email: cleanEmail,
         password: password.trim(),
-        fullName: cleanName
+        fullName: cleanName,
+        targetRole,
+        experienceLevel
       });
 
       if (res.user) {
-        const formatted = formatUserData({
-          ...res.user,
-          targetRole,
-          experienceLevel
-        });
+        const formatted = formatUserData(res.user);
         setUser(formatted);
         return true;
       }
@@ -174,9 +179,19 @@ export function AuthProvider({ children }) {
     try {
       const res = await authService.updateProfile({
         fullName: updatedFields.fullName || updatedFields.name,
-        email: updatedFields.email
+        email: updatedFields.email,
+        targetRole: updatedFields.targetRole,
+        experienceLevel: updatedFields.experienceLevel,
+        college: updatedFields.college,
+        degree: updatedFields.degree,
+        graduationYear: updatedFields.graduationYear,
+        bio: updatedFields.bio
       });
-      setUser(prev => formatUserData({ ...prev, ...updatedFields, ...(res || {}) }));
+      setUser(prev => formatUserData({
+        ...prev,
+        ...(res || {}),
+        preferredTech: updatedFields.preferredTech || prev?.preferredTech
+      }));
       return true;
     } catch (err) {
       console.error('Update profile error:', err);

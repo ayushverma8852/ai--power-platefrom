@@ -19,6 +19,12 @@ public class RegisterRequest {
 
     private String fullName;
 
+    @Size(max = 120)
+    private String targetRole;
+
+    @Size(max = 100)
+    private String experienceLevel;
+
     public RegisterRequest() {}
 
     public String getUsername() { return username; }
@@ -32,4 +38,10 @@ public class RegisterRequest {
 
     public String getFullName() { return fullName; }
     public void setFullName(String fullName) { this.fullName = fullName; }
+
+    public String getTargetRole() { return targetRole; }
+    public void setTargetRole(String targetRole) { this.targetRole = targetRole; }
+
+    public String getExperienceLevel() { return experienceLevel; }
+    public void setExperienceLevel(String experienceLevel) { this.experienceLevel = experienceLevel; }
 }

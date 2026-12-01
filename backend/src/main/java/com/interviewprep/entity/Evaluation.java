@@ -4,7 +4,13 @@ import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "evaluations")
+@Table(
+    name = "evaluations",
+    uniqueConstraints = @UniqueConstraint(
+        name = "uq_evaluations_interview_question",
+        columnNames = {"interview_id", "question_id"}
+    )
+)
 public class Evaluation {
 
     @Id

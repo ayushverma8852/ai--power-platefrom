@@ -4,7 +4,9 @@ import com.interviewprep.entity.Interview;
 import com.interviewprep.entity.InterviewQuestion;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 public class InterviewResponse {
@@ -18,10 +20,11 @@ public class InterviewResponse {
     private LocalDateTime createdAt;
     private LocalDateTime completedAt;
     private List<QuestionDto> questions = new ArrayList<>();
+    private Map<Long, String> savedAnswers = new HashMap<>();
 
     public InterviewResponse() {}
 
-    public static InterviewResponse fromEntity(Interview interview) {
+    public static InterviewResponse fromEntitySummary(Interview interview) {
         InterviewResponse dto = new InterviewResponse();
         dto.setId(interview.getId());
         dto.setTechnology(interview.getTechnology());
@@ -32,6 +35,11 @@ public class InterviewResponse {
         dto.setTotalScore(interview.getTotalScore());
         dto.setCreatedAt(interview.getCreatedAt());
         dto.setCompletedAt(interview.getCompletedAt());
+        return dto;
+    }
+
+    public static InterviewResponse fromEntity(Interview interview) {
+        InterviewResponse dto = fromEntitySummary(interview);
         if (interview.getQuestions() != null) {
             dto.setQuestions(interview.getQuestions().stream()
                 .map(QuestionDto::fromEntity)
@@ -79,4 +87,7 @@ public class InterviewResponse {
 
     public List<QuestionDto> getQuestions() { return questions; }
     public void setQuestions(List<QuestionDto> questions) { this.questions = questions; }
+
+    public Map<Long, String> getSavedAnswers() { return savedAnswers; }
+    public void setSavedAnswers(Map<Long, String> savedAnswers) { this.savedAnswers = savedAnswers; }
 }

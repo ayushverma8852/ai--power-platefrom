@@ -1,7 +1,32 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import field_validator, model_validator
 from typing import Optional, Union, List
+from dotenv import dotenv_values
+from pathlib import Path
 import json
+import os
+
+PLACEHOLDER_KEY_TOKENS = {
+    "",
+    "your_groq_api_key",
+    "your-groq-api-key",
+    "your_api_key",
+    "changeme",
+    "replace_me",
+    "placeholder",
+}
+
+
+def is_valid_api_key(value: Optional[str]) -> bool:
+    if not value:
+        return False
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    lowered = cleaned.lower()
+    if lowered in PLACEHOLDER_KEY_TOKENS or lowered.startswith("your_"):
+        return False
+    return True
 
 
 class Settings(BaseSettings):
@@ -18,18 +43,19 @@ class Settings(BaseSettings):
     PORT: int = 8000
     HOST: str = "0.0.0.0"
 
-    # AI Provider configuration: "gemini", "openai", or "mock"
-    # Live AI mode (gemini) is the required production configuration
-    AI_PROVIDER: str = "gemini"
+    # AI Provider configuration: "groq" (default live AI), "gemini", or "mock"
+    AI_PROVIDER: str = "groq"
     DEMO_MODE: bool = False
 
-    # Google Gemini Settings
+    # Groq API Settings (https://api.groq.com/openai/v1)
+    GROQ_API_KEY: Optional[str] = None
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_TIMEOUT_SECONDS: float = 35.0
+
+    # Google Gemini Settings (optional alternative live provider)
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-1.5-flash"
-
-    # OpenAI Settings
-    OPENAI_API_KEY: Optional[str] = None
-    OPENAI_MODEL: str = "gpt-4o-mini"
 
     # CORS
     CORS_ORIGINS: Union[List[str], str] = [
@@ -56,17 +82,24 @@ class Settings(BaseSettings):
         env = (self.ENVIRONMENT or "").lower().strip()
         provider = (self.AI_PROVIDER or "").lower().strip()
 
+        if provider not in {"groq", "gemini", "mock"}:
+            raise ValueError(
+                f"Unknown AI_PROVIDER '{self.AI_PROVIDER}'. Supported providers: 'groq', 'gemini', 'mock'."
+            )
+
         # In production, live AI is strictly required; mock mode and demo mode are prohibited
         if env == "production":
             if provider == "mock":
                 raise ValueError(
                     "Production configuration error: AI_PROVIDER cannot be 'mock' in production. "
-                    "A live AI provider (such as 'gemini') is required."
+                    "A live AI provider (such as 'groq') is required."
                 )
             if self.DEMO_MODE:
                 raise ValueError("Production configuration error: DEMO_MODE cannot be enabled in production.")
+            if provider == "groq" and not is_valid_api_key(self.GROQ_API_KEY):
+                raise ValueError("GROQ_API_KEY is missing or invalid for production deployment.")
 
-        # Require API key when provider is gemini
+        # Preserve strict validation for Gemini when explicitly selected
         if provider == "gemini":
             if not self.GEMINI_API_KEY or not self.GEMINI_API_KEY.strip():
                 raise ValueError(
@@ -82,6 +115,44 @@ class Settings(BaseSettings):
                 )
 
         return self
+
+    def refresh_from_dotenv_if_needed(self) -> None:
+        """Re-read .env if an API key was updated on disk without restarting uvicorn."""
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        env_path = Path(__file__).resolve().parents[2] / ".env"
+        if not env_path.is_file():
+            return
+        values = dotenv_values(env_path)
+        file_provider = (values.get("AI_PROVIDER") or "").strip()
+        if file_provider and file_provider.lower() in {"groq", "gemini", "mock"}:
+            self.AI_PROVIDER = file_provider
+        if "DEMO_MODE" in values and values["DEMO_MODE"] is not None:
+            self.DEMO_MODE = str(values["DEMO_MODE"]).strip().lower() in {"1", "true", "yes"}
+        file_groq_key = values.get("GROQ_API_KEY")
+        if is_valid_api_key(file_groq_key):
+            self.GROQ_API_KEY = file_groq_key.strip()
+        file_groq_model = (values.get("GROQ_MODEL") or "").strip()
+        if file_groq_model:
+            self.GROQ_MODEL = file_groq_model
+
+    def get_configuration_error(self) -> Optional[str]:
+        if not is_valid_api_key(self.GROQ_API_KEY):
+            self.refresh_from_dotenv_if_needed()
+        provider = (self.AI_PROVIDER or "").lower().strip()
+        if provider == "groq" and not is_valid_api_key(self.GROQ_API_KEY):
+            return "GROQ_API_KEY is missing in your ai-service/.env file."
+        if provider == "gemini" and not is_valid_api_key(self.GEMINI_API_KEY):
+            return "GEMINI_API_KEY is missing in your ai-service/.env file."
+        return None
+
+    def active_model_name(self) -> str:
+        provider = (self.AI_PROVIDER or "").lower().strip()
+        if provider == "groq":
+            return self.GROQ_MODEL
+        if provider == "gemini":
+            return self.GEMINI_MODEL
+        return "rule-based-mock"
 
     DEBUG: bool = True
 

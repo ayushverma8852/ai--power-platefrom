@@ -3,6 +3,7 @@ package com.interviewprep.controller;
 import com.interviewprep.dto.AuthResponse;
 import com.interviewprep.dto.LoginRequest;
 import com.interviewprep.dto.RegisterRequest;
+import com.interviewprep.dto.UpdateProfileRequest;
 import com.interviewprep.dto.UserResponse;
 import com.interviewprep.security.UserPrincipal;
 import com.interviewprep.service.AuthService;
@@ -11,8 +12,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -45,11 +44,9 @@ public class AuthController {
     @PutMapping("/profile")
     public ResponseEntity<UserResponse> updateProfile(
         @AuthenticationPrincipal UserPrincipal userPrincipal,
-        @RequestBody Map<String, String> payload
+        @Valid @RequestBody UpdateProfileRequest request
     ) {
-        String fullName = payload.get("fullName");
-        String email = payload.get("email");
-        UserResponse updated = authService.updateProfile(userPrincipal.getId(), fullName, email);
+        UserResponse updated = authService.updateProfile(userPrincipal.getId(), request);
         return ResponseEntity.ok(updated);
     }
 }

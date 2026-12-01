@@ -22,6 +22,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -130,20 +131,20 @@ class InterviewServiceTests {
         when(interviewRepository.findById(100L)).thenReturn(Optional.of(testInterview));
 
         // Attempting to access testInterview (owned by User 1) with User 2 credentials
-        assertThrows(BadRequestException.class, () -> {
+        assertThrows(AccessDeniedException.class, () -> {
             interviewService.getInterviewById(100L, 2L);
         });
 
         SubmitAnswerRequest req = new SubmitAnswerRequest(50L, "answer");
-        assertThrows(BadRequestException.class, () -> {
+        assertThrows(AccessDeniedException.class, () -> {
             interviewService.submitAnswer(100L, 2L, req);
         });
 
-        assertThrows(BadRequestException.class, () -> {
+        assertThrows(AccessDeniedException.class, () -> {
             interviewService.completeInterview(100L, 2L);
         });
 
-        assertThrows(BadRequestException.class, () -> {
+        assertThrows(AccessDeniedException.class, () -> {
             interviewService.deleteInterview(100L, 2L);
         });
     }
@@ -194,7 +195,6 @@ class InterviewServiceTests {
         testInterview.setTotalScore(null);
 
         when(interviewRepository.findById(100L)).thenReturn(Optional.of(testInterview));
-        when(interviewRepository.save(any(Interview.class))).thenAnswer(i -> i.getArgument(0));
         doThrow(new RuntimeException("AI microservice timeout")).when(evaluationService).evaluateInterview(testInterview);
 
         RuntimeException ex = assertThrows(RuntimeException.class, () ->
@@ -205,6 +205,7 @@ class InterviewServiceTests {
         assertEquals("IN_PROGRESS", testInterview.getStatus());
         assertNull(testInterview.getTotalScore());
         assertNull(testInterview.getCompletedAt());
+        verify(interviewRepository, never()).save(any());
     }
 
     @Test
@@ -242,5 +243,35 @@ class InterviewServiceTests {
         assertNotNull(history);
         assertEquals(1, history.size());
         assertEquals(100L, history.get(0).getId());
+    }
+
+    @Test
+    void testSubmitAnswerToCompletedInterviewIsRejected() {
+        testInterview.setStatus("COMPLETED");
+        SubmitAnswerRequest request = new SubmitAnswerRequest(50L, "Updated answer");
+
+        when(interviewRepository.findById(100L)).thenReturn(Optional.of(testInterview));
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () ->
+            interviewService.submitAnswer(100L, 1L, request)
+        );
+        assertTrue(ex.getMessage().contains("completed interview"));
+        verify(answerRepository, never()).save(any(InterviewAnswer.class));
+    }
+
+    @Test
+    void testGetInterviewByIdHydratesSavedAnswersForRefreshRecovery() {
+        InterviewQuestion q1 = new InterviewQuestion(testInterview, 1, "Explain Java Memory", "Memory", "Intermediate", "heap,stack", "");
+        q1.setId(50L);
+        InterviewAnswer savedAns = new InterviewAnswer(testInterview, q1, "Heap stores objects; stack stores frames.");
+
+        when(interviewRepository.findById(100L)).thenReturn(Optional.of(testInterview));
+        when(questionRepository.findByInterviewIdOrderByQuestionOrderAsc(100L)).thenReturn(List.of(q1));
+        when(answerRepository.findByInterviewId(100L)).thenReturn(List.of(savedAns));
+
+        InterviewResponse response = interviewService.getInterviewById(100L, 1L);
+
+        assertNotNull(response.getSavedAnswers());
+        assertEquals("Heap stores objects; stack stores frames.", response.getSavedAnswers().get(50L));
     }
 }

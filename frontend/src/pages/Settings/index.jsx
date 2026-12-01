@@ -35,7 +35,7 @@ export default function Settings() {
 
   // Live AI Model States
   const [evalMode, setEvalMode] = useState(AI_MODES.LIVE_AI);
-  const [selectedModel, setSelectedModel] = useState('gemini-1.5-flash');
+  const [selectedModel, setSelectedModel] = useState('openai/gpt-oss-120b');
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
 
@@ -44,6 +44,7 @@ export default function Settings() {
   useEffect(() => {
     setSelectedModel(getSelectedAIModel());
     setEvalMode(getEvaluationMode());
+    handleTestKey();
   }, []);
 
   const handleTestKey = async () => {
@@ -73,7 +74,7 @@ export default function Settings() {
             System & AI Engine Settings
           </h2>
           <p className="text-sm text-slate-500 mt-1">
-            Configure live AI evaluation models, Google Gemini API keys, and session audio cues.
+            Configure live AI evaluation preferences, Groq backend connectivity, and session audio cues.
           </p>
         </div>
 
@@ -95,15 +96,15 @@ export default function Settings() {
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Live AI Evaluation Engine (Google Gemini)
+                  Live AI Evaluation Engine (Groq Cloud)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Select your evaluation mode and connect live generative AI models.
+                  Verify backend Groq connectivity and manage AI microservice settings.
                 </p>
               </div>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold">
-              Gemini Integration
+              Groq Integration
             </span>
           </div>
 
@@ -122,14 +123,14 @@ export default function Settings() {
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-blue-600" />
-                    <span>Live Gemini AI Model</span>
+                    <span>Live Groq AI Model</span>
                   </span>
                   {evalMode === AI_MODES.LIVE_AI && (
                     <CheckCircle2 className="w-4 h-4 text-blue-600" />
                   )}
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Generates real-time custom qualitative analysis, tailored strengths, weaknesses, and benchmark answers using Gemini LLM.
+                  Generates real-time interview questions and detailed technical evaluations via Groq Cloud.
                 </p>
               </button>
 
@@ -163,16 +164,16 @@ export default function Settings() {
                 {/* Model Variant */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Active Gemini Model
+                    Active Groq Model
                   </label>
                   <select
                     value={selectedModel}
                     onChange={(e) => setSelectedModel(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm text-slate-800 bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
                   >
-                    <option value="gemini-1.5-flash">Google Gemini 1.5 Flash (Recommended - Fastest & High Quality)</option>
-                    <option value="gemini-2.0-flash">Google Gemini 2.0 Flash (Next-Gen Multimodal Speed)</option>
-                    <option value="gemini-1.5-pro">Google Gemini 1.5 Pro (Deep Code Reasoning & Architecture)</option>
+                    <option value="openai/gpt-oss-120b">Groq GPT-OSS 120B (Recommended)</option>
+                    <option value="openai/gpt-oss-20b">Groq GPT-OSS 20B (Ultra-Fast)</option>
+                    <option value="qwen/qwen3.8-27b">Groq Qwen 3.8 27B</option>
                   </select>
                 </div>
 

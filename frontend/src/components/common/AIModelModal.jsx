@@ -21,7 +21,7 @@ import {
 } from '../../services/aiService';
 
 export default function AIModelModal({ isOpen, onClose, onConfigSaved }) {
-  const [selectedModel, setSelectedModel] = useState('gemini-1.5-flash');
+  const [selectedModel, setSelectedModel] = useState('openai/gpt-oss-120b');
   const [evalMode, setEvalMode] = useState(AI_MODES.LIVE_AI);
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState(null); // { success: boolean, message: string }
@@ -33,6 +33,7 @@ export default function AIModelModal({ isOpen, onClose, onConfigSaved }) {
       setEvalMode(getEvaluationMode());
       setTestResult(null);
       setSaveSuccess(false);
+      handleTestKey();
     }
   }, [isOpen]);
 
@@ -78,7 +79,7 @@ export default function AIModelModal({ isOpen, onClose, onConfigSaved }) {
               <div className="flex items-center justify-between mb-1">
                 <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-blue-600" />
-                  <span>Live Gemini AI Model</span>
+                  <span>Live Groq AI Model</span>
                 </span>
                 {evalMode === AI_MODES.LIVE_AI && (
                   <CheckCircle2 className="w-4 h-4 text-blue-600" />
@@ -120,16 +121,16 @@ export default function AIModelModal({ isOpen, onClose, onConfigSaved }) {
             {/* Model Variant Selector */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Gemini Model Variant
+                Groq Model Variant
               </label>
               <select
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm text-slate-800 bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
               >
-                <option value="gemini-1.5-flash">Google Gemini 1.5 Flash (Recommended - Fast & Accurate)</option>
-                <option value="gemini-2.0-flash">Google Gemini 2.0 Flash (Next-Gen High Speed)</option>
-                <option value="gemini-1.5-pro">Google Gemini 1.5 Pro (Deep Code Reasoning)</option>
+                <option value="openai/gpt-oss-120b">Groq GPT-OSS 120B (Recommended)</option>
+                <option value="openai/gpt-oss-20b">Groq GPT-OSS 20B (Ultra-Fast)</option>
+                <option value="qwen/qwen3.8-27b">Groq Qwen 3.8 27B</option>
               </select>
             </div>
 

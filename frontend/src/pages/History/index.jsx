@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
   Filter,
@@ -27,13 +27,21 @@ import Modal from '../../components/common/Modal';
 
 export default function History() {
   const navigate = useNavigate();
-  const { history, deleteHistoryItem, clearAllHistory, loadEvaluation } = useInterview();
+  const [searchParams] = useSearchParams();
+  const { history, isHistoryLoading, historyError, deleteHistoryItem, clearAllHistory, fetchAndLoadEvaluation, resumeInterview } = useInterview();
 
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(() => searchParams.get('q') || '');
   const [techFilter, setTechFilter] = useState('all');
   const [difficultyFilter, setDifficultyFilter] = useState('all');
   const [itemToDelete, setItemToDelete] = useState(null);
   const [showClearAllModal, setShowClearAllModal] = useState(false);
+  const [reportError, setReportError] = useState('');
+  const [isMutating, setIsMutating] = useState(false);
+
+  useEffect(() => {
+    const q = searchParams.get('q');
+    if (q !== null) setSearchTerm(q);
+  }, [searchParams]);
 
   const filteredHistory = history.filter((item) => {
     const matchesSearch =
@@ -54,21 +62,48 @@ export default function History() {
     return matchesSearch && matchesTech && matchesDiff;
   });
 
-  const handleViewResults = (item) => {
-    loadEvaluation(item);
-    navigate('/evaluation');
-  };
-
-  const confirmDelete = () => {
-    if (itemToDelete) {
-      deleteHistoryItem(itemToDelete.id);
-      setItemToDelete(null);
+  const handleViewResults = async (item) => {
+    setReportError('');
+    try {
+      if (item.status === 'IN_PROGRESS') {
+        await resumeInterview(item.id);
+        navigate('/interview-session');
+        return;
+      }
+      await fetchAndLoadEvaluation(item);
+      navigate('/evaluation');
+    } catch (err) {
+      setReportError(err.message || 'Failed to load evaluation report from backend.');
     }
   };
 
-  const handleClearAll = () => {
-    clearAllHistory();
-    setShowClearAllModal(false);
+  const confirmDelete = async () => {
+    if (!itemToDelete) return;
+    setIsMutating(true);
+    setReportError('');
+    try {
+      await deleteHistoryItem(itemToDelete.id);
+      setItemToDelete(null);
+    } catch (err) {
+      setReportError(err.message || 'Failed to delete interview record.');
+      setItemToDelete(null);
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleClearAll = async () => {
+    setIsMutating(true);
+    setReportError('');
+    try {
+      await clearAllHistory();
+      setShowClearAllModal(false);
+    } catch (err) {
+      setReportError(err.message || 'Failed to clear interview history.');
+      setShowClearAllModal(false);
+    } finally {
+      setIsMutating(false);
+    }
   };
 
   const getScoreBadge = (score) => {
@@ -174,7 +209,18 @@ export default function History() {
       </div>
 
       {/* History Items List */}
-      {filteredHistory.length === 0 ? (
+      {(reportError || historyError) && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{reportError || historyError}</span>
+        </div>
+      )}
+      {isHistoryLoading && history.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-slate-200/90 p-12 text-center space-y-3">
+          <div className="w-10 h-10 rounded-full border-4 border-blue-600 border-t-transparent animate-spin mx-auto" />
+          <p className="text-xs font-semibold text-slate-600">Loading interview history...</p>
+        </div>
+      ) : filteredHistory.length === 0 ? (
         <div className="bg-white rounded-3xl border border-slate-200/90 p-12 text-center space-y-4">
           <div className="w-16 h-16 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
             <FileText className="w-8 h-8" />
@@ -249,7 +295,7 @@ export default function History() {
               <div className="flex items-center justify-between md:justify-end gap-4 shrink-0 pt-3 md:pt-0 border-t md:border-t-0 border-slate-100">
                 <div className="text-left md:text-right">
                   <div className="text-[11px] text-slate-400 font-medium mb-0.5">Evaluation Score</div>
-                  {getScoreBadge(item.score || item.overallScore || 75)}
+                  {getScoreBadge(item.score ?? item.overallScore ?? 0)}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -257,7 +303,7 @@ export default function History() {
                     onClick={() => handleViewResults(item)}
                     className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
                   >
-                    <span>View Report</span>
+                    <span>{item.status === 'IN_PROGRESS' ? 'Resume Session' : 'View Report'}</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </button>
 

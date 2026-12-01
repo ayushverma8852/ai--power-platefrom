@@ -6,13 +6,20 @@ import com.interviewprep.entity.*;
 import com.interviewprep.exception.BadRequestException;
 import com.interviewprep.exception.ResourceNotFoundException;
 import com.interviewprep.repository.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Service
@@ -24,6 +31,10 @@ public class InterviewService {
     private final UserRepository userRepository;
     private final AiServiceClient aiServiceClient;
     private final EvaluationService evaluationService;
+    private final ConcurrentHashMap<Long, Object> completionLocks = new ConcurrentHashMap<>();
+
+    @Autowired(required = false)
+    private TransactionTemplate transactionTemplate;
 
     public InterviewService(
         InterviewRepository interviewRepository,
@@ -41,21 +52,18 @@ public class InterviewService {
         this.evaluationService = evaluationService;
     }
 
-    @Transactional
+    private <T> T inTransaction(Supplier<T> action) {
+        if (transactionTemplate != null) {
+            return transactionTemplate.execute(status -> action.get());
+        }
+        return action.get();
+    }
+
     public InterviewResponse createInterview(Long userId, CreateInterviewRequest request) {
         User user = userRepository.findById(userId)
             .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
 
-        Interview interview = new Interview(
-            user,
-            request.getTechnology(),
-            request.getDifficulty(),
-            request.getInterviewType(),
-            request.getNumberOfQuestions()
-        );
-        Interview savedInterview = interviewRepository.save(interview);
-
-        // Fetch questions from AI Microservice
+        // Fetch questions from AI Microservice OUTSIDE any open DB transaction
         List<AiQuestionItemDto> aiQuestions = aiServiceClient.generateQuestions(
             request.getTechnology(),
             request.getDifficulty(),
@@ -63,24 +71,35 @@ public class InterviewService {
             request.getNumberOfQuestions()
         );
 
-        List<InterviewQuestion> questionsToSave = new ArrayList<>();
-        int order = 1;
-        for (AiQuestionItemDto item : aiQuestions) {
-            String concepts = item.getExpectedConcepts() != null ? String.join(",", item.getExpectedConcepts()) : "";
-            InterviewQuestion q = new InterviewQuestion(
-                savedInterview,
-                order++,
-                item.getQuestionText(),
-                item.getTopic(),
-                item.getDifficulty(),
-                concepts,
-                item.getSampleIdealAnswer()
+        return inTransaction(() -> {
+            Interview interview = new Interview(
+                user,
+                request.getTechnology(),
+                request.getDifficulty(),
+                request.getInterviewType(),
+                aiQuestions.size()
             );
-            questionsToSave.add(q);
-        }
+            Interview savedInterview = interviewRepository.save(interview);
 
-        List<InterviewQuestion> savedQuestions = questionRepository.saveAll(questionsToSave);
-        return InterviewResponse.fromEntity(savedInterview, savedQuestions);
+            List<InterviewQuestion> questionsToSave = new ArrayList<>();
+            int order = 1;
+            for (AiQuestionItemDto item : aiQuestions) {
+                String concepts = item.getExpectedConcepts() != null ? String.join(",", item.getExpectedConcepts()) : "";
+                InterviewQuestion q = new InterviewQuestion(
+                    savedInterview,
+                    order++,
+                    item.getQuestionText(),
+                    item.getTopic(),
+                    item.getDifficulty(),
+                    concepts,
+                    item.getSampleIdealAnswer()
+                );
+                questionsToSave.add(q);
+            }
+
+            List<InterviewQuestion> savedQuestions = questionRepository.saveAll(questionsToSave);
+            return InterviewResponse.fromEntity(savedInterview, savedQuestions);
+        });
     }
 
     @Transactional(readOnly = true)
@@ -89,17 +108,29 @@ public class InterviewService {
             .orElseThrow(() -> new ResourceNotFoundException("Interview not found with id: " + interviewId));
 
         if (!interview.getUser().getId().equals(userId)) {
-            throw new BadRequestException("Unauthorized access to interview session.");
+            throw new AccessDeniedException("Unauthorized access to interview session.");
         }
 
         List<InterviewQuestion> questions = questionRepository.findByInterviewIdOrderByQuestionOrderAsc(interviewId);
-        return InterviewResponse.fromEntity(interview, questions);
+        InterviewResponse response = InterviewResponse.fromEntity(interview, questions);
+
+        List<InterviewAnswer> answers = answerRepository.findByInterviewId(interviewId);
+        if (answers != null && !answers.isEmpty()) {
+            Map<Long, String> savedMap = new HashMap<>();
+            for (InterviewAnswer ans : answers) {
+                if (ans.getQuestion() != null && ans.getStudentAnswer() != null) {
+                    savedMap.put(ans.getQuestion().getId(), ans.getStudentAnswer());
+                }
+            }
+            response.setSavedAnswers(savedMap);
+        }
+        return response;
     }
 
     @Transactional(readOnly = true)
     public List<InterviewResponse> getUserInterviews(Long userId) {
         List<Interview> interviews = interviewRepository.findByUserIdOrderByCreatedAtDesc(userId);
-        return interviews.stream().map(InterviewResponse::fromEntity).collect(Collectors.toList());
+        return interviews.stream().map(InterviewResponse::fromEntitySummary).collect(Collectors.toList());
     }
 
     @Transactional
@@ -108,7 +139,11 @@ public class InterviewService {
             .orElseThrow(() -> new ResourceNotFoundException("Interview not found: " + interviewId));
 
         if (!interview.getUser().getId().equals(userId)) {
-            throw new BadRequestException("Unauthorized access to this interview session.");
+            throw new AccessDeniedException("Unauthorized access to this interview session.");
+        }
+
+        if ("COMPLETED".equalsIgnoreCase(interview.getStatus())) {
+            throw new BadRequestException("Cannot submit or edit answers on a completed interview.");
         }
 
         InterviewQuestion question = questionRepository.findById(request.getQuestionId())
@@ -118,53 +153,43 @@ public class InterviewService {
             throw new BadRequestException("Question " + request.getQuestionId() + " does not belong to interview session: " + interviewId);
         }
 
+        String sanitizedAnswer = request.getStudentAnswer() != null ? request.getStudentAnswer() : "";
         InterviewAnswer answer = answerRepository.findByInterviewIdAndQuestionId(interviewId, request.getQuestionId())
-            .orElse(new InterviewAnswer(interview, question, request.getStudentAnswer()));
+            .orElse(new InterviewAnswer(interview, question, sanitizedAnswer));
 
-        answer.setStudentAnswer(request.getStudentAnswer());
+        answer.setStudentAnswer(sanitizedAnswer);
         answerRepository.save(answer);
     }
 
-    @Transactional
-    public synchronized InterviewResponse completeInterview(Long interviewId, Long userId) {
-        Interview interview = interviewRepository.findById(interviewId)
-            .orElseThrow(() -> new ResourceNotFoundException("Interview not found: " + interviewId));
+    public InterviewResponse completeInterview(Long interviewId, Long userId) {
+        Object lock = completionLocks.computeIfAbsent(interviewId, k -> new Object());
+        synchronized (lock) {
+            Interview interview = interviewRepository.findById(interviewId)
+                .orElseThrow(() -> new ResourceNotFoundException("Interview not found: " + interviewId));
 
-        if (!interview.getUser().getId().equals(userId)) {
-            throw new BadRequestException("Unauthorized access to this interview.");
-        }
+            if (!interview.getUser().getId().equals(userId)) {
+                throw new AccessDeniedException("Unauthorized access to this interview.");
+            }
 
-        // Idempotent: If already completed and has score, return existing result without duplicate re-evaluation
-        if ("COMPLETED".equals(interview.getStatus()) && interview.getTotalScore() != null) {
-            List<InterviewQuestion> questions = questionRepository.findByInterviewIdOrderByQuestionOrderAsc(interviewId);
-            return InterviewResponse.fromEntity(interview, questions);
-        }
+            // Idempotent: If already completed and has score, return existing result without duplicate re-evaluation
+            if ("COMPLETED".equals(interview.getStatus()) && interview.getTotalScore() != null) {
+                List<InterviewQuestion> questions = questionRepository.findByInterviewIdOrderByQuestionOrderAsc(interviewId);
+                return InterviewResponse.fromEntity(interview, questions);
+            }
 
-        // Preserve previous state in case evaluation throws an exception
-        String previousStatus = interview.getStatus();
-        LocalDateTime previousCompletedAt = interview.getCompletedAt();
-        Integer previousScore = interview.getTotalScore();
-
-        try {
-            // Perform evaluations for all questions in this interview FIRST
+            // Evaluate via AI service OUTSIDE any long transaction; EvaluationService persists atomically on full success
             evaluationService.evaluateInterview(interview);
 
-            // Mark COMPLETED and set completion timestamp ONLY after evaluation succeeds
-            interview.setStatus("COMPLETED");
-            if (interview.getCompletedAt() == null) {
-                interview.setCompletedAt(LocalDateTime.now());
-            }
-            Interview savedInterview = interviewRepository.save(interview);
+            Interview savedInterview = inTransaction(() -> {
+                interview.setStatus("COMPLETED");
+                if (interview.getCompletedAt() == null) {
+                    interview.setCompletedAt(LocalDateTime.now());
+                }
+                return interviewRepository.save(interview);
+            });
 
             List<InterviewQuestion> questions = questionRepository.findByInterviewIdOrderByQuestionOrderAsc(interviewId);
             return InterviewResponse.fromEntity(savedInterview, questions);
-        } catch (Exception e) {
-            // Restore previous valid state if evaluation fails
-            interview.setStatus(previousStatus);
-            interview.setCompletedAt(previousCompletedAt);
-            interview.setTotalScore(previousScore);
-            interviewRepository.save(interview);
-            throw e;
         }
     }
 
@@ -174,9 +199,16 @@ public class InterviewService {
             .orElseThrow(() -> new ResourceNotFoundException("Interview not found: " + interviewId));
 
         if (!interview.getUser().getId().equals(userId)) {
-            throw new BadRequestException("Unauthorized access to this interview.");
+            throw new AccessDeniedException("Unauthorized access to this interview.");
         }
 
+        // Delete dependent evaluations before answers/questions to avoid non-null FK constraint issues in JPA/Hibernate
+        interview.getEvaluations().clear();
+        interviewRepository.flush();
+        interview.getAnswers().clear();
+        interviewRepository.flush();
+        interview.getQuestions().clear();
+        interviewRepository.flush();
         interviewRepository.delete(interview);
     }
 }

@@ -7,6 +7,7 @@ public class QuestionEvaluationDto {
     private Long questionId;
     private String questionText;
     private String topic;
+    private String difficulty;
     private String studentAnswer;
     private String modelAnswer;
     private Integer score;
@@ -31,6 +32,9 @@ public class QuestionEvaluationDto {
 
     public String getTopic() { return topic; }
     public void setTopic(String topic) { this.topic = topic; }
+
+    public String getDifficulty() { return difficulty; }
+    public void setDifficulty(String difficulty) { this.difficulty = difficulty; }
 
     public String getStudentAnswer() { return studentAnswer; }
     public void setStudentAnswer(String studentAnswer) { this.studentAnswer = studentAnswer; }

@@ -24,12 +24,14 @@ export const authService = {
   /**
    * Register new user account directly via Spring Boot backend
    */
-  async register({ username, email, password, fullName }) {
+  async register({ username, email, password, fullName, targetRole, experienceLevel }) {
     const response = await api.post('/api/auth/register', {
       username: username || (email ? email.split('@')[0] : ''),
       email,
       password,
-      fullName
+      fullName,
+      targetRole,
+      experienceLevel
     });
 
     const { accessToken, user } = response.data;
@@ -70,8 +72,17 @@ export const authService = {
   /**
    * Update user profile information directly via Spring Boot backend
    */
-  async updateProfile({ fullName, email }) {
-    const response = await api.put('/api/auth/profile', { fullName, email });
+  async updateProfile({ fullName, email, targetRole, experienceLevel, college, degree, graduationYear, bio }) {
+    const response = await api.put('/api/auth/profile', {
+      fullName,
+      email,
+      targetRole,
+      experienceLevel,
+      college,
+      degree,
+      graduationYear,
+      bio
+    });
     if (response.data) {
       localStorage.setItem('interviewprep_user', JSON.stringify(response.data));
       return response.data;

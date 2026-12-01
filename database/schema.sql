@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS users (
     password VARCHAR(255) NOT NULL,
     full_name VARCHAR(150),
     role VARCHAR(50) NOT NULL DEFAULT 'ROLE_USER',
+    target_role VARCHAR(120) DEFAULT NULL,
+    experience_level VARCHAR(100) DEFAULT NULL,
+    college VARCHAR(150) DEFAULT NULL,
+    degree VARCHAR(150) DEFAULT NULL,
+    graduation_year VARCHAR(20) DEFAULT NULL,
+    bio TEXT DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_users_email (email),
@@ -73,6 +79,7 @@ CREATE TABLE IF NOT EXISTS interview_answers (
     submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_answers_interview FOREIGN KEY (interview_id) REFERENCES interviews(id) ON DELETE CASCADE,
     CONSTRAINT fk_answers_question FOREIGN KEY (question_id) REFERENCES interview_questions(id) ON DELETE CASCADE,
+    UNIQUE KEY uq_answers_interview_question (interview_id, question_id),
     INDEX idx_answers_interview (interview_id),
     INDEX idx_answers_question (question_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -101,6 +108,7 @@ CREATE TABLE IF NOT EXISTS evaluations (
     CONSTRAINT fk_evaluations_interview FOREIGN KEY (interview_id) REFERENCES interviews(id) ON DELETE CASCADE,
     CONSTRAINT fk_evaluations_question FOREIGN KEY (question_id) REFERENCES interview_questions(id) ON DELETE CASCADE,
     CONSTRAINT fk_evaluations_answer FOREIGN KEY (answer_id) REFERENCES interview_answers(id) ON DELETE CASCADE,
+    UNIQUE KEY uq_evaluations_interview_question (interview_id, question_id),
     INDEX idx_evaluations_interview (interview_id),
     INDEX idx_evaluations_question (question_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

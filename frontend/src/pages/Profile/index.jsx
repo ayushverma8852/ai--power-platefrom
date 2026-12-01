@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   User,
@@ -28,18 +28,36 @@ export default function Profile() {
   const { history } = useInterview();
 
   const [formData, setFormData] = useState({
-    name: user?.name || 'Ayush Sharma',
-    email: user?.email || 'demo@interviewprep.ai',
-    targetRole: user?.targetRole || 'Full Stack & Software Developer',
-    experienceLevel: user?.experienceLevel || 'Entry Level (0-1 yrs)',
-    college: user?.college || 'Apex Institute of Technology',
-    degree: user?.degree || 'B.Tech in Computer Science & Engineering',
-    graduationYear: user?.graduationYear || '2027',
-    bio: user?.bio || 'Computer Science student passionate about technical interview preparation, algorithms, and web architectures.',
+    name: user?.name || '',
+    email: user?.email || '',
+    targetRole: user?.targetRole || '',
+    experienceLevel: user?.experienceLevel || 'Fresher (0-1 yrs)',
+    college: user?.college || '',
+    degree: user?.degree || '',
+    graduationYear: user?.graduationYear || '',
+    bio: user?.bio || '',
     preferredTech: user?.preferredTech || ['Java', 'Python', 'JavaScript', 'React', 'SQL']
   });
 
+  useEffect(() => {
+    if (user) {
+      setFormData({
+        name: user.name || user.fullName || '',
+        email: user.email || '',
+        targetRole: user.targetRole || '',
+        experienceLevel: user.experienceLevel || 'Fresher (0-1 yrs)',
+        college: user.college || '',
+        degree: user.degree || '',
+        graduationYear: user.graduationYear || '',
+        bio: user.bio || '',
+        preferredTech: user.preferredTech || ['Java', 'Python', 'JavaScript', 'React', 'SQL']
+      });
+    }
+  }, [user]);
+
   const [isSaved, setIsSaved] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const availableTechs = ['Java', 'Python', 'JavaScript', 'React', 'SQL', 'C++', 'Node.js', 'Spring Boot'];
 
@@ -55,11 +73,20 @@ export default function Profile() {
     });
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
-    updateProfile(formData);
-    setIsSaved(true);
-    setTimeout(() => setIsSaved(false), 3000);
+    setIsSaving(true);
+    setSaveError('');
+    setIsSaved(false);
+    try {
+      await updateProfile(formData);
+      setIsSaved(true);
+      setTimeout(() => setIsSaved(false), 3000);
+    } catch (err) {
+      setSaveError(err.message || 'Failed to update profile.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleLogout = () => {
@@ -315,16 +342,22 @@ export default function Profile() {
             </div>
 
             {/* Save Button */}
+            {saveError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                {saveError}
+              </div>
+            )}
             <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
               <span className="text-xs text-slate-400">
-                Changes persist automatically in local storage.
+                Changes are saved to your account in the database.
               </span>
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-semibold text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md shadow-blue-500/20"
+                disabled={isSaving}
+                className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-50 text-white font-semibold text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md shadow-blue-500/20"
               >
                 <Save className="w-4 h-4" />
-                <span>Save Changes</span>
+                <span>{isSaving ? 'Saving...' : 'Save Changes'}</span>
               </button>
             </div>
           </form>
