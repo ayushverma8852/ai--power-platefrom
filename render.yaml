@@ -61,11 +61,10 @@ services:
           name: interviewprep-frontend
           property: host
 
-    # 3. React 18 Frontend SPA
+    # 3. React Frontend SPA
   - type: web
     name: interviewprep-frontend
-    env: static
-    plan: free
+    runtime: static
     rootDir: frontend
     buildCommand: npm ci && npm run build
     staticPublishPath: ./dist
