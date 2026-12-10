@@ -1,65 +1,45 @@
 import React from 'react';
-import { ArrowUpRight, ArrowDownRight } from 'lucide-react';
+
+const iconStyles = {
+  navy: 'bg-slate-100 text-slate-800',
+  blue: 'bg-blue-50 text-blue-700',
+  emerald: 'bg-emerald-50 text-emerald-700',
+  amber: 'bg-amber-50 text-amber-700',
+  slate: 'bg-slate-100 text-slate-700',
+};
 
 export default function StatCard({
   title,
   value,
   subtitle,
   icon: Icon,
-  trend,
-  trendLabel = 'vs last month',
-  color = 'indigo'
+  color = 'blue',
+  className = '',
 }) {
-  const iconBgClasses = {
-    indigo: 'bg-indigo-50 text-indigo-600 ring-indigo-500/10',
-    emerald: 'bg-emerald-50 text-emerald-600 ring-emerald-500/10',
-    amber: 'bg-amber-50 text-amber-600 ring-amber-500/10',
-    purple: 'bg-purple-50 text-purple-600 ring-purple-500/10'
-  };
-
-  const isPositive = trend && !trend.startsWith('-');
-
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs hover:border-slate-300 transition-all duration-200">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-          {title}
-        </span>
+    <div
+      className={`bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between ${className}`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs font-medium text-slate-500">{title}</span>
         {Icon && (
           <div
-            className={`w-10 h-10 rounded-xl flex items-center justify-center ring-1 ${
-              iconBgClasses[color] || iconBgClasses.indigo
+            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+              iconStyles[color] || iconStyles.blue
             }`}
           >
-            <Icon className="w-5 h-5" />
+            <Icon className="w-4 h-4" />
           </div>
         )}
       </div>
 
-      <div className="mt-3 flex items-baseline gap-2">
-        <span className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+      <div className="mt-3">
+        <div className="text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
           {value}
-        </span>
-      </div>
-
-      <div className="mt-3 flex items-center justify-between text-xs">
-        {trend && (
-          <div
-            className={`inline-flex items-center font-semibold gap-0.5 ${
-              isPositive ? 'text-emerald-600' : 'text-rose-600'
-            }`}
-          >
-            {isPositive ? (
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            ) : (
-              <ArrowDownRight className="w-3.5 h-3.5" />
-            )}
-            <span>{trend}</span>
-          </div>
+        </div>
+        {subtitle && (
+          <p className="mt-1 text-xs text-slate-500 truncate">{subtitle}</p>
         )}
-        <span className="text-slate-400 font-normal truncate">
-          {subtitle || trendLabel}
-        </span>
       </div>
     </div>
   );

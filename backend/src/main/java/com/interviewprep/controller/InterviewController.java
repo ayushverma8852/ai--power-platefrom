@@ -2,6 +2,7 @@ package com.interviewprep.controller;
 
 import com.interviewprep.dto.CreateInterviewRequest;
 import com.interviewprep.dto.InterviewResponse;
+import com.interviewprep.dto.PagedResponse;
 import com.interviewprep.dto.SubmitAnswerRequest;
 import com.interviewprep.security.UserPrincipal;
 import com.interviewprep.service.InterviewService;
@@ -35,10 +36,32 @@ public class InterviewController {
 
     @GetMapping
     public ResponseEntity<List<InterviewResponse>> getUserInterviews(
-        @AuthenticationPrincipal UserPrincipal userPrincipal
+        @AuthenticationPrincipal UserPrincipal userPrincipal,
+        @RequestParam(required = false) String technology,
+        @RequestParam(required = false) String difficulty,
+        @RequestParam(required = false) String status,
+        @RequestParam(required = false) Integer page,
+        @RequestParam(required = false) Integer size
     ) {
-        List<InterviewResponse> interviews = interviewService.getUserInterviews(userPrincipal.getId());
+        List<InterviewResponse> interviews = interviewService.getUserInterviews(
+            userPrincipal.getId(), technology, difficulty, status, page, size
+        );
         return ResponseEntity.ok(interviews);
+    }
+
+    @GetMapping("/paged")
+    public ResponseEntity<PagedResponse<InterviewResponse>> getUserInterviewsPaged(
+        @AuthenticationPrincipal UserPrincipal userPrincipal,
+        @RequestParam(required = false) String technology,
+        @RequestParam(required = false) String difficulty,
+        @RequestParam(required = false) String status,
+        @RequestParam(defaultValue = "0") int page,
+        @RequestParam(defaultValue = "10") int size
+    ) {
+        PagedResponse<InterviewResponse> paged = interviewService.getUserInterviewsPaged(
+            userPrincipal.getId(), technology, difficulty, status, page, size
+        );
+        return ResponseEntity.ok(paged);
     }
 
     @GetMapping("/{id}")

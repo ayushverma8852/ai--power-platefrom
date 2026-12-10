@@ -11,5 +11,7 @@ class QuestionService:
             technology=request.technology.strip(),
             difficulty=request.difficulty.strip(),
             interview_type=request.interviewType.strip(),
-            number_of_questions=request.numberOfQuestions
+            number_of_questions=request.numberOfQuestions,
+            weak_topics=request.weakTopics,
+            avoid_questions=request.avoidQuestions,
         )

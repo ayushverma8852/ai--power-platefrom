@@ -1,11 +1,13 @@
 package com.interviewprep.dto;
 
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 public class SubmitAnswerRequest {
     @NotNull(message = "Question ID is required")
     private Long questionId;
 
+    @Size(max = 20000, message = "Student answer must not exceed 20000 characters")
     private String studentAnswer;
 
     public SubmitAnswerRequest() {}

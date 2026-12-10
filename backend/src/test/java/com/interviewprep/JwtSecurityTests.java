@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class JwtSecurityTests {
 
     private JwtTokenProvider jwtTokenProvider;
-    private final String secret = "404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970";
+    private final String secret = "test-only-jwt-signing-secret-key-with-at-least-64-characters-for-hs512-testing-0001";
     private final long expirationMs = 3600000; // 1 hour
 
     @BeforeEach
@@ -52,5 +52,34 @@ class JwtSecurityTests {
 
         String token = expiredProvider.generateToken(auth);
         assertFalse(jwtTokenProvider.validateToken(token));
+    }
+
+    @Test
+    void testValidateTamperedOrWrongSecretTokenFails() {
+        User user = new User("tamperUser", "tamper@test.com", "hash", "Tamper");
+        user.setId(77L);
+        UserPrincipal principal = UserPrincipal.create(user);
+        Authentication auth = new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
+
+        String validToken = jwtTokenProvider.generateToken(auth);
+        String tamperedToken = validToken.substring(0, validToken.length() - 2) + "xx";
+        assertFalse(jwtTokenProvider.validateToken(tamperedToken));
+
+        JwtTokenProvider otherSecretProvider = new JwtTokenProvider(
+            "9999999999999999999999999999999999999999999999999999999999999999",
+            expirationMs
+        );
+        String otherToken = otherSecretProvider.generateToken(auth);
+        assertFalse(jwtTokenProvider.validateToken(otherToken));
+    }
+
+    @Test
+    void testMissingShortOrPlaceholderSecretFailsValidation() {
+        assertThrows(IllegalArgumentException.class, () -> new JwtTokenProvider(null, expirationMs));
+        assertThrows(IllegalArgumentException.class, () -> new JwtTokenProvider("too-short", expirationMs));
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> new JwtTokenProvider("replace_with_a_secure_random_256_bit_secret_key_at_least_32_chars", expirationMs)
+        );
     }
 }

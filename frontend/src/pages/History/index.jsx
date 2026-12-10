@@ -2,37 +2,41 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
-  Filter,
-  Calendar,
-  Clock,
-  Award,
-  ChevronRight,
   RotateCcw,
-  Sparkles,
   FileText,
-  CheckCircle2,
   Trash2,
   ExternalLink,
-  Code2,
-  Terminal,
-  Database,
-  Layers,
-  AlertCircle
+  Play,
 } from 'lucide-react';
 import { useInterview } from '../../context/InterviewContext';
-import Button from '../../components/common/Button';
+import PageHeader from '../../components/common/PageHeader';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
-import Modal from '../../components/common/Modal';
+import Button from '../../components/common/Button';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import EmptyState from '../../components/common/EmptyState';
+import AlertBanner from '../../components/common/AlertBanner';
+import FormInput from '../../components/common/FormInput';
+import FormSelect from '../../components/common/FormSelect';
+import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 export default function History() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { history, isHistoryLoading, historyError, deleteHistoryItem, clearAllHistory, fetchAndLoadEvaluation, resumeInterview } = useInterview();
+  const {
+    history,
+    isHistoryLoading,
+    historyError,
+    deleteHistoryItem,
+    clearAllHistory,
+    fetchAndLoadEvaluation,
+    resumeInterview,
+  } = useInterview();
 
   const [searchTerm, setSearchTerm] = useState(() => searchParams.get('q') || '');
   const [techFilter, setTechFilter] = useState('all');
   const [difficultyFilter, setDifficultyFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [itemToDelete, setItemToDelete] = useState(null);
   const [showClearAllModal, setShowClearAllModal] = useState(false);
   const [reportError, setReportError] = useState('');
@@ -44,12 +48,13 @@ export default function History() {
   }, [searchParams]);
 
   const filteredHistory = history.filter((item) => {
+    const q = searchTerm.toLowerCase();
     const matchesSearch =
-      (item.roleTitle || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (item.technology || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (item.topicsCovered || []).some((t) =>
-        t.toLowerCase().includes(searchTerm.toLowerCase())
-      );
+      !q ||
+      (item.roleTitle || '').toLowerCase().includes(q) ||
+      (item.technology || '').toLowerCase().includes(q) ||
+      (item.interviewType || '').toLowerCase().includes(q) ||
+      (item.topicsCovered || []).some((t) => t.toLowerCase().includes(q));
 
     const matchesTech =
       techFilter === 'all' ||
@@ -59,8 +64,25 @@ export default function History() {
       difficultyFilter === 'all' ||
       (item.difficulty || '').toLowerCase() === difficultyFilter.toLowerCase();
 
-    return matchesSearch && matchesTech && matchesDiff;
+    const matchesStatus =
+      statusFilter === 'all' ||
+      (item.status || 'COMPLETED').toLowerCase() === statusFilter.toLowerCase();
+
+    return matchesSearch && matchesTech && matchesDiff && matchesStatus;
   });
+
+  const hasActiveFilters =
+    searchTerm.trim() !== '' ||
+    techFilter !== 'all' ||
+    difficultyFilter !== 'all' ||
+    statusFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearchTerm('');
+    setTechFilter('all');
+    setDifficultyFilter('all');
+    setStatusFilter('all');
+  };
 
   const handleViewResults = async (item) => {
     setReportError('');
@@ -106,280 +128,275 @@ export default function History() {
     }
   };
 
-  const getScoreBadge = (score) => {
-    if (score >= 85) {
+  const renderScoreBadge = (item) => {
+    if (item.status === 'IN_PROGRESS') {
       return (
-        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-          <Award className="w-3.5 h-3.5" />
-          {score} / 100
-        </span>
+        <Badge variant="amber" size="sm">
+          In Progress
+        </Badge>
       );
     }
-    if (score >= 75) {
-      return (
-        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
-          <Award className="w-3.5 h-3.5" />
-          {score} / 100
-        </span>
-      );
-    }
+    const score = item.score ?? item.overallScore ?? 0;
+    const variant = score >= 75 ? 'emerald' : score >= 50 ? 'brand' : 'amber';
     return (
-      <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
-        <Award className="w-3.5 h-3.5" />
+      <Badge variant={variant} size="sm" className="tabular-nums">
         {score} / 100
-      </span>
+      </Badge>
     );
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
-        <div>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Interview History
-          </h2>
-          <p className="text-sm text-slate-500 mt-1">
-            Review past mock interview sessions, transparent scoring evaluations, and progression.
-          </p>
-        </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Interview History"
+        description="Search, filter, and review reports from your past interview sessions."
+        actions={
+          <>
+            {history.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={Trash2}
+                onClick={() => setShowClearAllModal(true)}
+                className="text-rose-700 hover:bg-rose-50 hover:border-rose-200"
+              >
+                Clear All
+              </Button>
+            )}
+            <Link to="/start-interview">
+              <Button variant="primary" size="sm" icon={Play}>
+                New Interview
+              </Button>
+            </Link>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          {history.length > 0 && (
-            <button
-              onClick={() => setShowClearAllModal(true)}
-              className="px-3.5 py-2 rounded-xl border border-slate-200 hover:border-rose-300 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Clear History</span>
-            </button>
-          )}
-
-          <Link to="/start-interview">
-            <button className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm shadow-blue-500/20">
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Start New Session</span>
-            </button>
-          </Link>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        {/* Search Input */}
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
+      {/* Search & Filters */}
+      <Card bodyClassName="p-4">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+          <FormInput
             type="text"
+            icon={Search}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search by technology, role, or topic (e.g. Java, Virtual DOM, SQL Indexing)..."
-            className="w-full pl-9 pr-4 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+            placeholder="Search by technology, interview type, or topic..."
+            aria-label="Search interview records"
+            className="flex-1"
           />
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <FormSelect
+              value={techFilter}
+              onChange={(e) => setTechFilter(e.target.value)}
+              aria-label="Filter by technology"
+              options={[
+                { value: 'all', label: 'All Technologies' },
+                { value: 'java', label: 'Java' },
+                { value: 'python', label: 'Python' },
+                { value: 'javascript', label: 'JavaScript' },
+                { value: 'react', label: 'React' },
+                { value: 'sql', label: 'SQL' },
+              ]}
+            />
+
+            <FormSelect
+              value={difficultyFilter}
+              onChange={(e) => setDifficultyFilter(e.target.value)}
+              aria-label="Filter by difficulty"
+              options={[
+                { value: 'all', label: 'All Difficulties' },
+                { value: 'beginner', label: 'Beginner' },
+                { value: 'intermediate', label: 'Intermediate' },
+                { value: 'advanced', label: 'Advanced' },
+              ]}
+            />
+
+            <FormSelect
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter by status"
+              options={[
+                { value: 'all', label: 'All Statuses' },
+                { value: 'completed', label: 'Completed' },
+                { value: 'in_progress', label: 'In Progress' },
+              ]}
+            />
+
+            {hasActiveFilters && (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                Reset
+              </Button>
+            )}
+          </div>
         </div>
+      </Card>
 
-        {/* Filters */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Tech Filter */}
-          <select
-            value={techFilter}
-            onChange={(e) => setTechFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
-          >
-            <option value="all">All Technologies</option>
-            <option value="java">Java</option>
-            <option value="python">Python</option>
-            <option value="javascript">JavaScript</option>
-            <option value="react">React</option>
-            <option value="sql">SQL</option>
-          </select>
-
-          {/* Difficulty Filter */}
-          <select
-            value={difficultyFilter}
-            onChange={(e) => setDifficultyFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
-          >
-            <option value="all">All Difficulties</option>
-            <option value="beginner">Beginner</option>
-            <option value="intermediate">Intermediate</option>
-            <option value="advanced">Advanced</option>
-          </select>
-        </div>
-      </div>
-
-      {/* History Items List */}
       {(reportError || historyError) && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-          <span>{reportError || historyError}</span>
-        </div>
+        <AlertBanner variant="error" message={reportError || historyError} />
       )}
+
+      {/* Records Table / Empty State */}
       {isHistoryLoading && history.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-slate-200/90 p-12 text-center space-y-3">
-          <div className="w-10 h-10 rounded-full border-4 border-blue-600 border-t-transparent animate-spin mx-auto" />
-          <p className="text-xs font-semibold text-slate-600">Loading interview history...</p>
-        </div>
+        <Card bodyClassName="p-10">
+          <LoadingSpinner label="Loading interview history..." />
+        </Card>
       ) : filteredHistory.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-slate-200/90 p-12 text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-            <FileText className="w-8 h-8" />
-          </div>
-          <div>
-            <h3 className="text-base font-bold text-slate-900">No interview records found</h3>
-            <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              {searchTerm || techFilter !== 'all' || difficultyFilter !== 'all'
-                ? 'Try adjusting your search terms or filters to find completed sessions.'
-                : 'You have not completed any mock interviews yet. Start your first session to track your progress!'}
-            </p>
-          </div>
-          <Link to="/start-interview">
-            <button className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition-colors cursor-pointer shadow-sm shadow-blue-500/20">
-              Start Practice Session
-            </button>
-          </Link>
-        </div>
+        <EmptyState
+          icon={FileText}
+          title="No interview records found"
+          description={
+            hasActiveFilters
+              ? 'No sessions match your current search or filter criteria.'
+              : 'You have not started or completed any interviews yet.'
+          }
+          action={
+            hasActiveFilters ? (
+              <Button variant="secondary" size="sm" icon={RotateCcw} onClick={resetFilters}>
+                Clear Filters
+              </Button>
+            ) : (
+              <Link to="/start-interview">
+                <Button variant="primary" size="sm" icon={Play}>
+                  Start Your First Interview
+                </Button>
+              </Link>
+            )
+          }
+        />
       ) : (
-        <div className="space-y-3.5">
-          {filteredHistory.map((item) => (
-            <div
-              key={item.id}
-              className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:border-blue-300 hover:shadow-md transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
-            >
-              {/* Left Details */}
-              <div className="space-y-2 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-lg bg-blue-600 text-white font-bold text-[11px]">
-                    {item.technology || 'Technical'}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">
-                    {item.difficulty || 'Intermediate'}
-                  </span>
-                  <span className="text-xs text-slate-400">•</span>
-                  <span className="text-xs text-slate-500 flex items-center gap-1 font-medium">
-                    <Calendar className="w-3.5 h-3.5" />
-                    {item.date}
-                  </span>
-                  <span className="text-xs text-slate-400">•</span>
-                  <span className="text-xs text-slate-500 flex items-center gap-1 font-medium">
-                    <Clock className="w-3.5 h-3.5" />
-                    {item.durationMinutes || 15} mins
-                  </span>
+        <Card bodyClassName="p-0">
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="py-3.5 px-5">Technology</th>
+                  <th className="py-3.5 px-4">Interview Type</th>
+                  <th className="py-3.5 px-4">Difficulty</th>
+                  <th className="py-3.5 px-4">Questions</th>
+                  <th className="py-3.5 px-4">Date</th>
+                  <th className="py-3.5 px-4">Score / Status</th>
+                  <th className="py-3.5 px-5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                {filteredHistory.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                    <td className="py-3.5 px-5 font-semibold text-slate-900 whitespace-nowrap">
+                      {item.technology || 'Technical'}
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-700 text-xs whitespace-nowrap">
+                      {item.interviewType || 'Technical'}
+                    </td>
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <Badge variant="slate" size="sm">
+                        {item.difficulty || 'Intermediate'}
+                      </Badge>
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-600 text-xs tabular-nums whitespace-nowrap">
+                      {item.questionCount || 5}
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-600 text-xs tabular-nums whitespace-nowrap">
+                      {item.date}
+                    </td>
+                    <td className="py-3.5 px-4 whitespace-nowrap">{renderScoreBadge(item)}</td>
+                    <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          iconRight={ExternalLink}
+                          onClick={() => handleViewResults(item)}
+                        >
+                          {item.status === 'IN_PROGRESS' ? 'Resume' : 'View Report'}
+                        </Button>
+                        <button
+                          type="button"
+                          onClick={() => setItemToDelete(item)}
+                          aria-label={`Delete ${item.technology} interview from ${item.date}`}
+                          className="p-2 rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 border border-slate-200 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Card List */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {filteredHistory.map((item) => (
+              <div key={item.id} className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">
+                      {item.technology} • {item.interviewType}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                      {item.difficulty} • {item.questionCount || 5} questions • {item.date}
+                    </div>
+                  </div>
+                  {renderScoreBadge(item)}
                 </div>
 
-                <div>
-                  <h4 className="text-base font-bold text-slate-900">
-                    {item.roleTitle || `${item.technology} Developer Interview`}
-                  </h4>
-                </div>
-
-                {/* Topics Covered */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {(item.topicsCovered || []).slice(0, 4).map((top, idx) => (
-                    <span
-                      key={idx}
-                      className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-medium"
-                    >
-                      {top}
-                    </span>
-                  ))}
-                  {(item.topicsCovered || []).length > 4 && (
-                    <span className="text-[10px] text-slate-400 font-medium">
-                      +{(item.topicsCovered || []).length - 4} more
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Right Score & Actions */}
-              <div className="flex items-center justify-between md:justify-end gap-4 shrink-0 pt-3 md:pt-0 border-t md:border-t-0 border-slate-100">
-                <div className="text-left md:text-right">
-                  <div className="text-[11px] text-slate-400 font-medium mb-0.5">Evaluation Score</div>
-                  {getScoreBadge(item.score ?? item.overallScore ?? 0)}
-                </div>
-
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-end gap-2">
                   <button
-                    onClick={() => handleViewResults(item)}
-                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
-                  >
-                    <span>{item.status === 'IN_PROGRESS' ? 'Resume Session' : 'View Report'}</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </button>
-
-                  <button
+                    type="button"
                     onClick={() => setItemToDelete(item)}
-                    className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 transition-colors cursor-pointer"
-                    title="Delete record"
+                    className="p-2 rounded-lg text-slate-500 hover:text-rose-700 border border-slate-200 cursor-pointer"
+                    aria-label="Delete interview"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    iconRight={ExternalLink}
+                    onClick={() => handleViewResults(item)}
+                  >
+                    {item.status === 'IN_PROGRESS' ? 'Resume Session' : 'View Report'}
+                  </Button>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </Card>
       )}
 
-      {/* Delete Item Confirmation Modal */}
-      <Modal
-        isOpen={!!itemToDelete}
+      {/* Delete Item Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(itemToDelete)}
         onClose={() => setItemToDelete(null)}
-        title="Delete Interview Record?"
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-slate-600">
-            Are you sure you want to delete the interview record for{' '}
-            <span className="font-bold text-slate-900">{itemToDelete?.roleTitle || itemToDelete?.technology}</span> from {itemToDelete?.date}?
-          </p>
-          <p className="text-xs text-rose-600 font-medium">
-            This action cannot be undone and will update your performance analytics.
-          </p>
+        onConfirm={confirmDelete}
+        title="Delete Interview Record"
+        message={
+          <>
+            Are you sure you want to delete the{' '}
+            <strong className="text-slate-900">{itemToDelete?.technology}</strong> session from{' '}
+            <strong className="text-slate-900">{itemToDelete?.date}</strong>?
+          </>
+        }
+        detail="This permanently deletes the session and evaluation from your account."
+        confirmLabel="Delete Record"
+        loading={isMutating}
+      />
 
-          <div className="pt-2 flex items-center justify-end gap-3">
-            <button
-              onClick={() => setItemToDelete(null)}
-              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={confirmDelete}
-              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs"
-            >
-              Delete Record
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Clear All Confirmation Modal */}
-      <Modal
+      {/* Clear All Confirmation Dialog */}
+      <ConfirmDialog
         isOpen={showClearAllModal}
         onClose={() => setShowClearAllModal(false)}
-        title="Clear All Interview History?"
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-slate-600">
-            This will permanently remove all completed mock interviews from your local storage.
-          </p>
-
-          <div className="pt-2 flex items-center justify-end gap-3">
-            <button
-              onClick={() => setShowClearAllModal(false)}
-              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleClearAll}
-              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs"
-            >
-              Clear All Records
-            </button>
-          </div>
-        </div>
-      </Modal>
+        onConfirm={handleClearAll}
+        title="Clear All Interview History"
+        message={`This will permanently delete all ${history.length} interview record${
+          history.length === 1 ? '' : 's'
+        } from your account and database.`}
+        confirmLabel="Delete All Records"
+        loading={isMutating}
+      />
     </div>
   );
 }

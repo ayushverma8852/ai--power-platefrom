@@ -1,10 +1,18 @@
 # Environment Secrets
 .env
+.env.local
+.env.*.local
 *.env
 !.env.example
 !backend/.env.example
 !ai-service/.env.example
 !frontend/.env.example
+
+# Archives & Build Artifacts
+*.zip
+*.tar.gz
+*.tgz
+build/
 
 # Node / Frontend
 node_modules/
@@ -20,6 +28,7 @@ backend/target/
 backend/.mvn/apache-maven-3.9.9/
 backend/.mvn/wrapper/maven-wrapper.jar
 *.log
+logs/
 backend/*.log
 backend/.env
 

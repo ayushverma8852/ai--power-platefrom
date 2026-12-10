@@ -24,12 +24,18 @@ public class JwtTokenProvider {
         @Value("${app.jwt.secret}") String secret,
         @Value("${app.jwt.expiration-ms:86400000}") long expirationMs
     ) {
-        if (secret == null || secret.trim().length() < 32) {
+        String normalized = secret != null ? secret.trim() : "";
+        String lower = normalized.toLowerCase();
+        if (normalized.length() < 32
+            || lower.startsWith("replace_with_")
+            || lower.startsWith("your_256_bit_")
+            || lower.contains("secret_key_here")
+            || lower.equals("changeme")) {
             throw new IllegalArgumentException(
-                "JWT secret key must be configured via JWT_SECRET and be at least 256 bits (32 characters)."
+                "JWT secret key must be configured via JWT_SECRET and be a non-placeholder secret of at least 256 bits (32 characters)."
             );
         }
-        this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        this.key = Keys.hmacShaKeyFor(normalized.getBytes(StandardCharsets.UTF_8));
         this.expirationMs = expirationMs;
     }
 
@@ -60,16 +66,15 @@ public class JwtTokenProvider {
 
     public boolean validateToken(String authToken) {
         try {
-            Jwts.parser().verifyWith(key).build().parseSignedClaims(authToken);
-            return true;
-        } catch (SecurityException | MalformedJwtException ex) {
-            logger.error("Invalid JWT signature: {}", ex.getMessage());
-        } catch (ExpiredJwtException ex) {
-            logger.error("Expired JWT token: {}", ex.getMessage());
-        } catch (UnsupportedJwtException ex) {
-            logger.error("Unsupported JWT token: {}", ex.getMessage());
-        } catch (IllegalArgumentException ex) {
-            logger.error("JWT claims string is empty: {}", ex.getMessage());
+            Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(authToken).getPayload();
+            String subject = claims.getSubject();
+            if (subject == null || subject.isBlank()) {
+                return false;
+            }
+            long userId = Long.parseLong(subject);
+            return userId > 0;
+        } catch (JwtException | IllegalArgumentException ex) {
+            logger.warn("Invalid, expired, or malformed JWT token: {}", ex.getMessage());
         }
         return false;
     }

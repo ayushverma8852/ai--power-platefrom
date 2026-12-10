@@ -3,11 +3,17 @@ package com.interviewprep.service;
 import com.interviewprep.dto.*;
 import com.interviewprep.dto.ai.AiQuestionItemDto;
 import com.interviewprep.entity.*;
+import com.interviewprep.exception.AiServiceException;
 import com.interviewprep.exception.BadRequestException;
 import com.interviewprep.exception.ResourceNotFoundException;
 import com.interviewprep.repository.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,12 +31,15 @@ import java.util.stream.Collectors;
 @Service
 public class InterviewService {
 
+    private static final Logger logger = LoggerFactory.getLogger(InterviewService.class);
+
     private final InterviewRepository interviewRepository;
     private final InterviewQuestionRepository questionRepository;
     private final InterviewAnswerRepository answerRepository;
     private final UserRepository userRepository;
     private final AiServiceClient aiServiceClient;
     private final EvaluationService evaluationService;
+    private final ConcurrentHashMap<Long, Object> creationLocks = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, Object> completionLocks = new ConcurrentHashMap<>();
 
     @Autowired(required = false)
@@ -59,47 +68,87 @@ public class InterviewService {
         return action.get();
     }
 
+    private String normalizeDifficulty(String raw) {
+        if (raw == null) return "Intermediate";
+        String trimmed = raw.trim().toLowerCase();
+        return switch (trimmed) {
+            case "beginner" -> "Beginner";
+            case "advanced" -> "Advanced";
+            default -> "Intermediate";
+        };
+    }
+
+    private String normalizeInterviewType(String raw) {
+        if (raw == null) return "Technical";
+        String trimmed = raw.trim().toLowerCase();
+        return switch (trimmed) {
+            case "hr" -> "HR";
+            case "mixed" -> "Mixed";
+            default -> "Technical";
+        };
+    }
+
     public InterviewResponse createInterview(Long userId, CreateInterviewRequest request) {
-        User user = userRepository.findById(userId)
-            .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+        Object lock = creationLocks.computeIfAbsent(userId, k -> new Object());
+        synchronized (lock) {
+            User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
 
-        // Fetch questions from AI Microservice OUTSIDE any open DB transaction
-        List<AiQuestionItemDto> aiQuestions = aiServiceClient.generateQuestions(
-            request.getTechnology(),
-            request.getDifficulty(),
-            request.getInterviewType(),
-            request.getNumberOfQuestions()
-        );
+            String technology = request.getTechnology().trim();
+            String difficulty = normalizeDifficulty(request.getDifficulty());
+            String interviewType = normalizeInterviewType(request.getInterviewType());
+            int requestedCount = request.getNumberOfQuestions() != null ? request.getNumberOfQuestions() : 5;
 
-        return inTransaction(() -> {
-            Interview interview = new Interview(
-                user,
-                request.getTechnology(),
-                request.getDifficulty(),
-                request.getInterviewType(),
-                aiQuestions.size()
+            // Fetch questions from AI Microservice OUTSIDE any open DB transaction
+            List<AiQuestionItemDto> aiQuestions = aiServiceClient.generateQuestions(
+                technology,
+                difficulty,
+                interviewType,
+                requestedCount
             );
-            Interview savedInterview = interviewRepository.save(interview);
 
-            List<InterviewQuestion> questionsToSave = new ArrayList<>();
-            int order = 1;
-            for (AiQuestionItemDto item : aiQuestions) {
-                String concepts = item.getExpectedConcepts() != null ? String.join(",", item.getExpectedConcepts()) : "";
-                InterviewQuestion q = new InterviewQuestion(
-                    savedInterview,
-                    order++,
-                    item.getQuestionText(),
-                    item.getTopic(),
-                    item.getDifficulty(),
-                    concepts,
-                    item.getSampleIdealAnswer()
-                );
-                questionsToSave.add(q);
+            List<AiQuestionItemDto> validQuestions = aiQuestions.stream()
+                .filter(q -> q != null && q.getQuestionText() != null && !q.getQuestionText().isBlank())
+                .collect(Collectors.toList());
+
+            if (validQuestions.isEmpty()) {
+                throw new AiServiceException("AI microservice returned no valid questions for " + technology);
             }
 
-            List<InterviewQuestion> savedQuestions = questionRepository.saveAll(questionsToSave);
-            return InterviewResponse.fromEntity(savedInterview, savedQuestions);
-        });
+            return inTransaction(() -> {
+                Interview interview = new Interview(
+                    user,
+                    technology,
+                    difficulty,
+                    interviewType,
+                    validQuestions.size()
+                );
+                Interview savedInterview = interviewRepository.save(interview);
+
+                List<InterviewQuestion> questionsToSave = new ArrayList<>();
+                int order = 1;
+                for (AiQuestionItemDto item : validQuestions) {
+                    String concepts = item.getExpectedConcepts() != null
+                        ? String.join(",", item.getExpectedConcepts())
+                        : "";
+                    InterviewQuestion q = new InterviewQuestion(
+                        savedInterview,
+                        order++,
+                        item.getQuestionText().trim(),
+                        item.getTopic() != null && !item.getTopic().isBlank() ? item.getTopic().trim() : technology,
+                        item.getDifficulty() != null && !item.getDifficulty().isBlank() ? item.getDifficulty().trim() : difficulty,
+                        concepts,
+                        item.getSampleIdealAnswer() != null ? item.getSampleIdealAnswer().trim() : ""
+                    );
+                    questionsToSave.add(q);
+                }
+
+                List<InterviewQuestion> savedQuestions = questionRepository.saveAll(questionsToSave);
+                logger.info("Created interview id={} for userId={} ({}, {}, {} questions)",
+                    savedInterview.getId(), userId, technology, difficulty, savedQuestions.size());
+                return InterviewResponse.fromEntity(savedInterview, savedQuestions);
+            });
+        }
     }
 
     @Transactional(readOnly = true)
@@ -131,6 +180,68 @@ public class InterviewService {
     public List<InterviewResponse> getUserInterviews(Long userId) {
         List<Interview> interviews = interviewRepository.findByUserIdOrderByCreatedAtDesc(userId);
         return interviews.stream().map(InterviewResponse::fromEntitySummary).collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<InterviewResponse> getUserInterviews(
+        Long userId, String technology, String difficulty, String status, Integer page, Integer size
+    ) {
+        String cleanTech = normalizeFilter(technology);
+        String cleanDiff = normalizeFilter(difficulty);
+        String cleanStatus = normalizeFilter(status);
+
+        boolean hasFilters = cleanTech != null || cleanDiff != null || cleanStatus != null;
+        boolean hasPagination = page != null || size != null;
+
+        if (!hasFilters && !hasPagination) {
+            return getUserInterviews(userId);
+        }
+
+        int safePage = page != null && page >= 0 ? page : 0;
+        int safeSize = size != null && size > 0 ? Math.min(size, 100) : (hasPagination ? 20 : 1000);
+        Pageable pageable = PageRequest.of(safePage, safeSize);
+
+        Page<Interview> results = interviewRepository.findFilteredByUserId(
+            userId, cleanTech, cleanDiff, cleanStatus, pageable
+        );
+        return results.getContent().stream()
+            .map(InterviewResponse::fromEntitySummary)
+            .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<InterviewResponse> getUserInterviewsPaged(
+        Long userId, String technology, String difficulty, String status, int page, int size
+    ) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        Page<Interview> results = interviewRepository.findFilteredByUserId(
+            userId,
+            normalizeFilter(technology),
+            normalizeFilter(difficulty),
+            normalizeFilter(status),
+            PageRequest.of(safePage, safeSize)
+        );
+
+        List<InterviewResponse> items = results.getContent().stream()
+            .map(InterviewResponse::fromEntitySummary)
+            .collect(Collectors.toList());
+
+        return new PagedResponse<>(
+            items,
+            results.getNumber(),
+            results.getSize(),
+            results.getTotalElements(),
+            results.getTotalPages(),
+            results.hasNext()
+        );
+    }
+
+    private String normalizeFilter(String raw) {
+        if (raw == null || raw.isBlank() || "all".equalsIgnoreCase(raw.trim())) {
+            return null;
+        }
+        return raw.trim();
     }
 
     @Transactional
@@ -189,6 +300,8 @@ public class InterviewService {
             });
 
             List<InterviewQuestion> questions = questionRepository.findByInterviewIdOrderByQuestionOrderAsc(interviewId);
+            logger.info("Completed interview id={} for userId={} with score={}",
+                interviewId, userId, savedInterview.getTotalScore());
             return InterviewResponse.fromEntity(savedInterview, questions);
         }
     }
@@ -210,5 +323,7 @@ public class InterviewService {
         interview.getQuestions().clear();
         interviewRepository.flush();
         interviewRepository.delete(interview);
+        completionLocks.remove(interviewId);
+        logger.info("Deleted interview id={} for userId={}", interviewId, userId);
     }
 }

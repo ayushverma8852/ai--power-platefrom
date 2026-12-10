@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { InterviewProvider } from './context/InterviewContext';
 import DashboardLayout from './components/layout/DashboardLayout';
+import LoadingSpinner from './components/common/LoadingSpinner';
 import Dashboard from './pages/Dashboard';
 import StartInterview from './pages/StartInterview';
 import InterviewSession from './pages/InterviewSession';
@@ -19,11 +20,7 @@ import Signup from './pages/Signup';
 function ProtectedRoute({ children }) {
   const { isAuthenticated, isLoading } = useAuth();
   if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="w-8 h-8 rounded-full border-4 border-blue-600 border-t-transparent animate-spin" />
-      </div>
-    );
+    return <LoadingSpinner fullScreen label="Verifying session..." />;
   }
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
@@ -35,11 +32,7 @@ function ProtectedRoute({ children }) {
 function PublicRoute({ children }) {
   const { isAuthenticated, isLoading } = useAuth();
   if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#070d1e]">
-        <div className="w-8 h-8 rounded-full border-4 border-blue-500 border-t-transparent animate-spin" />
-      </div>
-    );
+    return <LoadingSpinner fullScreen label="Loading workspace..." />;
   }
   if (isAuthenticated) {
     return <Navigate to="/" replace />;

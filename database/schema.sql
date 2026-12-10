@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS users (
     password VARCHAR(255) NOT NULL,
     full_name VARCHAR(150),
     role VARCHAR(50) NOT NULL DEFAULT 'ROLE_USER',
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
     target_role VARCHAR(120) DEFAULT NULL,
     experience_level VARCHAR(100) DEFAULT NULL,
     college VARCHAR(150) DEFAULT NULL,
@@ -48,7 +49,9 @@ CREATE TABLE IF NOT EXISTS interviews (
     CONSTRAINT fk_interviews_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     INDEX idx_interviews_user (user_id),
     INDEX idx_interviews_status (status),
-    INDEX idx_interviews_tech (technology)
+    INDEX idx_interviews_tech (technology),
+    INDEX idx_interviews_user_created (user_id, created_at),
+    INDEX idx_interviews_user_status (user_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -----------------------------------------------------------------------------
@@ -65,7 +68,8 @@ CREATE TABLE IF NOT EXISTS interview_questions (
     sample_ideal_answer TEXT DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_questions_interview FOREIGN KEY (interview_id) REFERENCES interviews(id) ON DELETE CASCADE,
-    INDEX idx_questions_interview (interview_id)
+    INDEX idx_questions_interview (interview_id),
+    INDEX idx_questions_interview_order (interview_id, question_order)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -----------------------------------------------------------------------------
@@ -110,18 +114,6 @@ CREATE TABLE IF NOT EXISTS evaluations (
     CONSTRAINT fk_evaluations_answer FOREIGN KEY (answer_id) REFERENCES interview_answers(id) ON DELETE CASCADE,
     UNIQUE KEY uq_evaluations_interview_question (interview_id, question_id),
     INDEX idx_evaluations_interview (interview_id),
-    INDEX idx_evaluations_question (question_id)
+    INDEX idx_evaluations_question (question_id),
+    INDEX idx_evaluations_answer (answer_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- -----------------------------------------------------------------------------
--- Demo Seed User (Password is 'DemoPass123!' hashed with BCrypt)
--- Hash: $2a$10$7rKkUjS3x290c0fScmr6r.ZomI8ZqHkJxkWu7Q1Xvhg0Bfv88e2w2
--- -----------------------------------------------------------------------------
-INSERT INTO users (username, email, password, full_name, role)
-VALUES (
-    'demouser',
-    'demo@interviewprep.ai',
-    '$2a$10$7rKkUjS3x290c0fScmr6r.ZomI8ZqHkJxkWu7Q1Xvhg0Bfv88e2w2',
-    'Alex Morgan',
-    'ROLE_USER'
-) ON DUPLICATE KEY UPDATE id=id;

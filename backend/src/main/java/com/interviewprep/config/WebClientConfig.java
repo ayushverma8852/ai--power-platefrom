@@ -21,7 +21,7 @@ public class WebClientConfig {
     @Value("${app.ai-service.connect-timeout-ms:5000}")
     private int connectTimeoutMs;
 
-    @Value("${app.ai-service.read-timeout-ms:45000}")
+    @Value("${app.ai-service.read-timeout-ms:60000}")
     private long readTimeoutMs;
 
     @Bean

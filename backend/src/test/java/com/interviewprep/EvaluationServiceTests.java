@@ -1,7 +1,9 @@
 package com.interviewprep;
 
+import com.interviewprep.dto.ai.AiBatchEvaluationItemDto;
 import com.interviewprep.dto.ai.AiEvaluationResponse;
 import com.interviewprep.entity.*;
+import com.interviewprep.exception.AiServiceException;
 import com.interviewprep.exception.BadRequestException;
 import com.interviewprep.repository.*;
 import com.interviewprep.service.AiServiceClient;
@@ -12,7 +14,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -136,20 +140,54 @@ class EvaluationServiceTests {
         when(answerRepository.findByInterviewIdAndQuestionId(10L, 101L)).thenReturn(Optional.of(ans1));
         when(answerRepository.findByInterviewIdAndQuestionId(10L, 102L)).thenReturn(Optional.empty());
 
-        AiEvaluationResponse okRes = new AiEvaluationResponse();
-        okRes.setScore(85);
-        okRes.setModelAnswer("Ideal thread answer");
-        when(aiServiceClient.evaluateAnswer(eq("Explain Java Threads"), any(), any(), any())).thenReturn(okRes);
-        when(aiServiceClient.evaluateAnswer(eq("Explain HashMap"), any(), any(), any()))
-            .thenThrow(new com.interviewprep.exception.AiServiceException("Groq API unavailable"));
+        when(aiServiceClient.evaluateBatch(eq("Java"), eq("Intermediate"), anyList()))
+            .thenThrow(new AiServiceException("Groq AI rate limit exceeded.", HttpStatus.TOO_MANY_REQUESTS, null, 15, "tpm"));
 
-        assertThrows(com.interviewprep.exception.AiServiceException.class, () ->
+        AiServiceException ex = assertThrows(AiServiceException.class, () ->
             evaluationService.evaluateInterview(testInterview)
         );
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, ex.getStatus());
 
         verify(answerRepository, never()).saveAll(any());
         verify(evaluationRepository, never()).saveAll(any());
         verify(interviewRepository, never()).save(any());
         assertNull(testInterview.getTotalScore());
+    }
+
+    @Test
+    void testEvaluateInterviewEvaluatesFiveQuestionsInSingleBatchCall() {
+        List<InterviewQuestion> fiveQuestions = new ArrayList<>();
+        List<AiEvaluationResponse> batchResponses = new ArrayList<>();
+
+        for (int i = 1; i <= 5; i++) {
+            InterviewQuestion q = new InterviewQuestion(
+                testInterview, i, "Question " + i, "Topic " + i, "Intermediate", "concept", "Ideal " + i
+            );
+            q.setId(200L + i);
+            fiveQuestions.add(q);
+
+            InterviewAnswer ans = new InterviewAnswer(testInterview, q, "Student answer " + i);
+            when(answerRepository.findByInterviewIdAndQuestionId(10L, 200L + i)).thenReturn(Optional.of(ans));
+
+            AiEvaluationResponse eval = new AiEvaluationResponse();
+            eval.setScore(80);
+            eval.setCorrectness(80);
+            eval.setRelevance(85);
+            eval.setCompleteness(75);
+            eval.setModelAnswer("Model answer " + i);
+            eval.setProvider("groq");
+            batchResponses.add(eval);
+        }
+
+        when(questionRepository.findByInterviewIdOrderByQuestionOrderAsc(10L)).thenReturn(fiveQuestions);
+        when(evaluationRepository.findByInterviewId(10L)).thenReturn(List.of());
+        when(aiServiceClient.evaluateBatch(eq("Java"), eq("Intermediate"), anyList())).thenReturn(batchResponses);
+
+        evaluationService.evaluateInterview(testInterview);
+
+        assertEquals(80, testInterview.getTotalScore());
+        verify(aiServiceClient, times(1)).evaluateBatch(eq("Java"), eq("Intermediate"), argThat(items -> items.size() == 5));
+        verify(aiServiceClient, never()).evaluateAnswer(any(), any(), any(), any());
+        verify(evaluationRepository, times(1)).saveAll(argThat((List<Evaluation> saved) -> saved.size() == 5));
     }
 }

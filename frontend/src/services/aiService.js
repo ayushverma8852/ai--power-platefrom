@@ -39,7 +39,8 @@ export function setEvaluationMode(mode) {
 }
 
 /**
- * Check backend and AI microservice (Groq) health & configuration status via Spring Boot API
+ * Check backend and AI microservice health, configuration, and upstream provider connectivity via Spring Boot API.
+ * Distinguishes READY, DEGRADED, and UNAVAILABLE states without assuming connectivity from key presence alone.
  */
 export async function checkAiServiceStatus() {
   try {
@@ -48,7 +49,11 @@ export async function checkAiServiceStatus() {
     if (!data || data.status !== 'UP') {
       return {
         success: false,
+        state: 'UNAVAILABLE',
+        processStatus: 'DOWN',
         configured: false,
+        reachable: false,
+        connectivityChecked: false,
         error: 'Backend health check returned non-OK status.'
       };
     }
@@ -57,33 +62,68 @@ export async function checkAiServiceStatus() {
     if (!aiService) {
       return {
         success: false,
+        state: 'UNAVAILABLE',
+        processStatus: 'DOWN',
         configured: false,
+        reachable: false,
+        connectivityChecked: false,
         error: 'Backend did not report AI microservice status.'
       };
     }
 
-    if (aiService.status === 'DOWN' || aiService.ready === false || aiService.configured === false) {
+    const provider = aiService.provider || 'groq';
+    const model = aiService.model || DEFAULT_GROQ_MODEL;
+    const configured = Boolean(aiService.configured);
+    const connectivityChecked = Boolean(aiService.connectivityChecked);
+    const reachable = aiService.reachable === true || (provider === 'mock' && aiService.ready === true);
+    const rawState = String(aiService.healthState || aiService.status || '').toUpperCase();
+    const processStatus = aiService.processStatus || (rawState === 'DOWN' ? 'DOWN' : 'UP');
+
+    let state = 'UNAVAILABLE';
+    if (rawState === 'READY' && aiService.ready === true && reachable) {
+      state = 'READY';
+    } else if (rawState === 'DEGRADED' || (configured && (!aiService.ready || !reachable))) {
+      state = 'DEGRADED';
+    }
+
+    if (state !== 'READY') {
       return {
         success: false,
-        configured: Boolean(aiService.configured),
-        provider: aiService.provider || 'groq',
-        model: aiService.model || DEFAULT_GROQ_MODEL,
-        error: aiService.configError || 'GROQ_API_KEY is missing in your ai-service/.env file.'
+        state,
+        processStatus,
+        configured,
+        reachable: false,
+        connectivityChecked,
+        provider,
+        model,
+        error:
+          aiService.configError ||
+          (state === 'DEGRADED'
+            ? `${provider} provider is configured, but live upstream connectivity could not be verified.`
+            : 'AI service is unavailable or missing provider configuration.')
       };
     }
 
     return {
       success: true,
+      state: 'READY',
+      processStatus,
       configured: true,
-      provider: aiService.provider || 'groq',
-      model: aiService.model || DEFAULT_GROQ_MODEL,
-      message: `Connected to ${aiService.provider || 'groq'} (${aiService.model || DEFAULT_GROQ_MODEL}) via Spring Boot & FastAPI.`
+      reachable: true,
+      connectivityChecked,
+      provider,
+      model,
+      message: `Connected to ${provider} (${model}) via Spring Boot & FastAPI.`
     };
   } catch (error) {
     return {
       success: false,
+      state: 'UNAVAILABLE',
+      processStatus: 'DOWN',
       configured: false,
-      error: error.message || 'Cannot connect to backend server. Make sure Spring Boot is running on port 8080.'
+      reachable: false,
+      connectivityChecked: false,
+      error: error.message || 'Cannot connect to backend server. Verify the Spring Boot backend is running.'
     };
   }
 }

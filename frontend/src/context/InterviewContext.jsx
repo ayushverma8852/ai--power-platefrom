@@ -34,6 +34,7 @@ export function InterviewProvider({ children }) {
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const savedAnswersRef = useRef({});
+  const isStartingRef = useRef(false);
   const isCompletingRef = useRef(false);
 
   const getUserHistoryKey = (u) => {
@@ -172,57 +173,65 @@ export function InterviewProvider({ children }) {
 
   // Start interview with selected configuration via Spring Boot
   const startInterview = async (newConfig) => {
-    const updatedConfig = { ...config, ...newConfig };
-    setConfig(updatedConfig);
-
-    const res = await interviewService.createInterview({
-      technology: updatedConfig.technology,
-      difficulty: updatedConfig.difficulty,
-      interviewType: updatedConfig.interviewType || 'Technical',
-      numberOfQuestions: Number(updatedConfig.questionCount) || 5
-    });
-
-    if (!res || !res.id) {
-      throw new Error('Failed to create interview session on backend.');
+    if (isStartingRef.current) {
+      throw new Error('Interview question generation is already in progress. Please wait.');
     }
+    isStartingRef.current = true;
+    try {
+      const updatedConfig = { ...config, ...newConfig };
+      setConfig(updatedConfig);
 
-    if (!res.questions || res.questions.length === 0) {
-      throw new Error('AI microservice generated 0 questions for this configuration.');
+      const res = await interviewService.createInterview({
+        technology: updatedConfig.technology,
+        difficulty: updatedConfig.difficulty,
+        interviewType: updatedConfig.interviewType || 'Technical',
+        numberOfQuestions: Number(updatedConfig.questionCount) || 5
+      });
+
+      if (!res || !res.id) {
+        throw new Error('Failed to create interview session on backend.');
+      }
+
+      if (!res.questions || res.questions.length === 0) {
+        throw new Error('AI microservice generated 0 questions for this configuration.');
+      }
+
+      const backendId = res.id;
+      const questions = res.questions.map((q, idx) => ({
+        id: q.id || idx + 1,
+        question: q.questionText,
+        topic: q.topic || updatedConfig.technology,
+        difficulty: q.difficulty || updatedConfig.difficulty,
+        expectedConcepts: q.expectedConcepts
+          ? Array.isArray(q.expectedConcepts)
+            ? q.expectedConcepts
+            : q.expectedConcepts.split(',')
+          : [],
+        sampleIdealAnswer: q.sampleIdealAnswer || '',
+        hint: q.expectedConcepts
+          ? `Focus on: ${Array.isArray(q.expectedConcepts) ? q.expectedConcepts.join(', ') : q.expectedConcepts}`
+          : 'Explain principles and real-world application'
+      }));
+
+      savedAnswersRef.current = {};
+      setSaveError('');
+      sessionStorage.setItem('interviewprep_active_interview_id', String(backendId));
+      sessionStorage.setItem('interviewprep_active_question_index', '0');
+      setActiveSession({
+        backendId,
+        isActive: true,
+        questions,
+        currentIndex: 0,
+        answers: {},
+        startedAt: new Date(),
+        timeElapsed: 0,
+        isSubmitted: false
+      });
+
+      return backendId;
+    } finally {
+      isStartingRef.current = false;
     }
-
-    const backendId = res.id;
-    const questions = res.questions.map((q, idx) => ({
-      id: q.id || idx + 1,
-      question: q.questionText,
-      topic: q.topic || updatedConfig.technology,
-      difficulty: q.difficulty || updatedConfig.difficulty,
-      expectedConcepts: q.expectedConcepts
-        ? Array.isArray(q.expectedConcepts)
-          ? q.expectedConcepts
-          : q.expectedConcepts.split(',')
-        : [],
-      sampleIdealAnswer: q.sampleIdealAnswer || '',
-      hint: q.expectedConcepts
-        ? `Focus on: ${Array.isArray(q.expectedConcepts) ? q.expectedConcepts.join(', ') : q.expectedConcepts}`
-        : 'Explain principles and real-world application'
-    }));
-
-    savedAnswersRef.current = {};
-    setSaveError('');
-    sessionStorage.setItem('interviewprep_active_interview_id', String(backendId));
-    sessionStorage.setItem('interviewprep_active_question_index', '0');
-    setActiveSession({
-      backendId,
-      isActive: true,
-      questions,
-      currentIndex: 0,
-      answers: {},
-      startedAt: new Date(),
-      timeElapsed: 0,
-      isSubmitted: false
-    });
-
-    return backendId;
   };
 
   const resumeInterview = async (interviewId) => {

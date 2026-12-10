@@ -1,11 +1,29 @@
 import abc
+import asyncio
 import json
+import logging
+import math
+import re
 import uuid
+from weakref import WeakKeyDictionary
 import httpx
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from app.config.settings import settings, is_valid_api_key
 from app.models.question import QuestionItem
 from app.models.evaluation import EvaluationResponse
+from app.services.rubric import (
+    RUBRIC_WEIGHTS,
+    build_empty_evaluation_payload,
+    clamp_score,
+    compute_weighted_score,
+    ensure_str_list,
+    extract_json_payload,
+    is_empty_answer,
+    is_similar_question,
+    reconcile_concepts,
+)
+
+logger = logging.getLogger("ai_service.provider")
 
 
 class AIProviderConfigurationError(ValueError):
@@ -19,12 +37,74 @@ class AIProviderAuthError(RuntimeError):
 class AIProviderRateLimitError(RuntimeError):
     """Raised when the upstream AI provider enforces rate limiting (429)."""
 
+    def __init__(
+        self,
+        message: str,
+        retry_after: Optional[float] = None,
+        error_code: Optional[str] = None,
+        status_code: int = 429,
+        limit_scope: str = "rate_limit",
+    ):
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.error_code = error_code
+        self.status_code = status_code
+        self.limit_scope = limit_scope
+
 
 class AIProviderError(RuntimeError):
     """Raised when the upstream AI provider fails, times out, or returns invalid output."""
 
 
-# Seed Knowledge Base for Realistic Mock Generation
+class AIProviderTimeoutError(AIProviderError):
+    """Raised when the upstream AI provider exceeds the configured request timeout."""
+
+
+TECHNOLOGY_TOPIC_MAP: Dict[str, List[str]] = {
+    "java": [
+        "OOP & Polymorphism",
+        "Collections & HashMap Internals",
+        "JVM Memory & Garbage Collection",
+        "Exception Handling",
+        "Multithreading & Concurrency",
+        "Streams & Generics",
+    ],
+    "python": [
+        "Data Model & Mutability",
+        "Functions, Closures & Decorators",
+        "Iterators & Generators",
+        "Concurrency & GIL",
+        "Memory Management & Scoping",
+        "Asyncio & Error Handling",
+    ],
+    "javascript": [
+        "Event Loop & Microtasks",
+        "Closures & Lexical Scope",
+        "Prototypes & Inheritance",
+        "Promises & Async/Await",
+        "Memory Leaks & Garbage Collection",
+        "ES6+ Modules & Immutability",
+    ],
+    "react": [
+        "State, Props & Immutability",
+        "Hooks & Dependency Arrays",
+        "Virtual DOM & Fiber Reconciliation",
+        "Performance Memoization",
+        "Context & State Architecture",
+        "Concurrent Rendering & Error Boundaries",
+    ],
+    "sql": [
+        "Relational Joins & NULL Semantics",
+        "Indexing & B-Tree Internals",
+        "ACID & Transaction Isolation",
+        "Aggregations & Window Functions",
+        "Query Optimization & EXPLAIN",
+        "Schema Normalization & Constraints",
+    ],
+}
+
+
+# Seed Knowledge Base for Realistic Mock Mode (development/testing only)
 PRELOADED_QUESTIONS: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
     "Java": {
         "Beginner": [
@@ -32,571 +112,1316 @@ PRELOADED_QUESTIONS: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
                 "topic": "OOP Principles & Method Overriding",
                 "questionText": "Explain the four pillars of OOP in Java. How does method overriding differ from method overloading?",
                 "expectedConcepts": ["encapsulation", "inheritance", "polymorphism", "abstraction", "compile-time", "runtime", "signature"],
-                "sampleIdealAnswer": "The four pillars of Java OOP are Encapsulation, Inheritance, Polymorphism, and Abstraction. Method overloading occurs at compile time within the same class with identical name but different parameters. Method overriding occurs at runtime when a subclass provides a specific implementation of an inherited parent method with identical signature."
+                "sampleIdealAnswer": "The four pillars of Java OOP are Encapsulation, Inheritance, Polymorphism, and Abstraction. Method overloading happens at compile time within the same class using the same method name with different parameter lists, whereas method overriding happens at runtime when a subclass redefines an inherited method with the exact same signature.",
             },
             {
                 "topic": "Java Memory Management (Heap vs Stack)",
                 "questionText": "What is the difference between Heap memory and Stack memory in Java? How are object references stored?",
-                "expectedConcepts": ["stack", "heap", "primitives", "references", "garbage collection", "memory frames"],
-                "sampleIdealAnswer": "Stack memory stores local primitive variables, method execution frames, and references to objects. When a method returns, its stack frame is instantly cleared. Heap memory stores actual dynamically allocated objects created with 'new'. The Garbage Collector manages and frees unreferenced heap objects."
-            }
+                "expectedConcepts": ["stack", "heap", "primitives", "references", "garbage collection", "stack frame"],
+                "sampleIdealAnswer": "Stack memory stores local primitive variables, method call frames, and references pointing to heap objects, and is freed automatically when a method returns. Heap memory stores all objects instantiated with 'new' and is managed by the Garbage Collector.",
+            },
+            {
+                "topic": "String Immutability & String Pool",
+                "questionText": "Why is the String class immutable in Java, and how does the String Constant Pool work?",
+                "expectedConcepts": ["immutable", "string pool", "thread-safe", "hashcode", "stringbuilder", "caching"],
+                "sampleIdealAnswer": "String is immutable in Java for security, thread safety, and safe hashCode caching in collections. String literals are interned in the String Constant Pool so identical literals share the same reference, whereas StringBuilder is used for mutable concatenation in loops.",
+            },
         ],
         "Intermediate": [
             {
                 "topic": "HashMap Internal Architecture & Hash Collisions",
                 "questionText": "How does Java HashMap work internally? What happens during a hash collision and what change was introduced in Java 8?",
-                "expectedConcepts": ["hashcode", "equals", "bucket", "collision", "linked list", "red-black tree", "treeify threshold"],
-                "sampleIdealAnswer": "Java HashMap uses an array of buckets. key.hashCode() determines the bucket index. When collisions occur, entries are chained in a LinkedList. In Java 8+, if a bucket exceeds TREEIFY_THRESHOLD (8 items) and array capacity >= 64, it converts to a Red-Black Tree to improve lookup from O(n) to O(log n)."
+                "expectedConcepts": ["hashcode", "equals", "bucket", "collision", "linked list", "red-black tree", "treeify"],
+                "sampleIdealAnswer": "HashMap stores entries in an array of buckets indexed via key.hashCode(). Collisions chain nodes in a linked list, and in Java 8+ a bucket converts to a balanced Red-Black Tree once it reaches TREEIFY_THRESHOLD (8) and table capacity is at least 64, improving worst-case lookup from O(n) to O(log n).",
             },
             {
                 "topic": "Concurrency (volatile vs synchronized)",
-                "questionText": "Explain the difference between the volatile keyword and synchronized blocks in Java. What is the Java Memory Model visibility problem?",
-                "expectedConcepts": ["volatile", "synchronized", "visibility", "atomicity", "cpu cache", "lock", "happens-before"],
-                "sampleIdealAnswer": "volatile ensures visibility across CPU thread caches by reading and writing directly to main memory, but it does not guarantee atomicity for compound operations (like count++). synchronized guarantees both mutual exclusion (atomicity via monitor locks) and memory visibility."
-            }
+                "questionText": "Explain the difference between the volatile keyword and synchronized blocks in Java. What visibility problem do they solve?",
+                "expectedConcepts": ["volatile", "synchronized", "visibility", "atomicity", "happens-before", "monitor lock"],
+                "sampleIdealAnswer": "volatile guarantees cross-thread visibility by preventing threads from caching a variable locally without establishing mutual exclusion, so compound operations like count++ remain unsafe. synchronized acquires a monitor lock, guaranteeing both atomicity and happens-before memory visibility.",
+            },
+            {
+                "topic": "Exception Handling & Try-With-Resources",
+                "questionText": "What is the difference between checked and unchecked exceptions in Java, and how does try-with-resources prevent resource leaks?",
+                "expectedConcepts": ["checked", "unchecked", "runtimeexception", "autocloseable", "finally", "suppressed exceptions"],
+                "sampleIdealAnswer": "Checked exceptions inherit from Exception (excluding RuntimeException) and must be declared or caught at compile time, while unchecked exceptions extend RuntimeException. try-with-resources automatically closes any resource implementing AutoCloseable in reverse declaration order, even if an exception occurs.",
+            },
         ],
         "Advanced": [
             {
                 "topic": "JVM Garbage Collection Tuning & G1GC",
                 "questionText": "Describe JVM Garbage Collection generations (Eden, Survivor, Old) and explain how G1GC minimizes stop-the-world pauses.",
-                "expectedConcepts": ["young generation", "eden", "survivor", "old generation", "g1gc", "stop-the-world", "regions", "pause target"],
-                "sampleIdealAnswer": "The JVM heap is divided into Eden and Survivor spaces (Young Generation) and Tenured (Old Generation). G1GC divides heap into equal regions and collects regions with highest garbage ratio to meet user-defined pause targets concurrently."
-            }
-        ]
+                "expectedConcepts": ["young generation", "eden", "survivor", "old generation", "g1gc", "stop-the-world", "regions"],
+                "sampleIdealAnswer": "Objects are allocated in Eden, survive minor collections into Survivor spaces, and promote to Tenured/Old Generation. G1GC partitions the heap into equal-sized regions, tracks live-data ratios concurrently, and prioritizes collecting garbage-heavy regions first to meet target pause-time goals.",
+            },
+            {
+                "topic": "CompletableFuture & ThreadPoolExecutor",
+                "questionText": "How does ThreadPoolExecutor manage core threads, queues, and rejection policies, and when would you choose CompletableFuture over Future?",
+                "expectedConcepts": ["corepoolsize", "maxpoolsize", "blockingqueue", "rejectedexecutionhandler", "completablefuture", "non-blocking"],
+                "sampleIdealAnswer": "ThreadPoolExecutor spawns up to corePoolSize threads, enqueues extra tasks in a BlockingQueue, scales up to maximumPoolSize only when the queue fills, and triggers a RejectedExecutionHandler when saturated. CompletableFuture supports non-blocking callback chaining (thenApply/thenCompose) and exception recovery without blocking on get().",
+            },
+        ],
     },
     "Python": {
         "Beginner": [
             {
                 "topic": "Mutability & Argument Passing",
                 "questionText": "Explain the difference between mutable and immutable data types in Python with examples. How does Python pass arguments to functions?",
-                "expectedConcepts": ["mutable", "immutable", "list", "tuple", "dict", "pass by object reference", "in-place"],
-                "sampleIdealAnswer": "Mutable types (list, dict, set) can have their internal state altered in-place. Immutable types (int, float, str, tuple) cannot be modified; operations create new objects. Python uses pass-by-object-reference: mutating a passed list affects the caller, whereas reassigning a variable creates a local scope binding."
-            }
+                "expectedConcepts": ["mutable", "immutable", "list", "tuple", "dict", "object reference", "in-place"],
+                "sampleIdealAnswer": "Mutable types like list, dict, and set can be modified in-place, whereas immutable types like int, str, and tuple cannot change after creation. Python passes object references by value: mutating a passed list affects the caller, while rebinding the parameter name only changes the local reference.",
+            },
+            {
+                "topic": "List vs Tuple & Dictionary Hashing",
+                "questionText": "How do Python lists differ from tuples in terms of mutability, memory, and dictionary keys?",
+                "expectedConcepts": ["mutable", "immutable", "hashable", "dictionary key", "memory", "tuple"],
+                "sampleIdealAnswer": "Lists are mutable, dynamically resized arrays that are unhashable and cannot serve as dictionary keys. Tuples are fixed-size immutable sequences that consume less memory and are hashable when all their elements are hashable.",
+            },
         ],
         "Intermediate": [
             {
                 "topic": "Decorators & Closures",
                 "questionText": "How do Python decorators work under the hood? Explain how closures and functools.wraps are used when creating decorators.",
-                "expectedConcepts": ["decorator", "closure", "higher order function", "functools.wraps", "wrapper", "args", "kwargs"],
-                "sampleIdealAnswer": "A decorator is a higher-order function that accepts a callable, wraps it inside an inner function, and returns the wrapper. @functools.wraps(func) is used to preserve the original function name and docstrings."
+                "expectedConcepts": ["decorator", "closure", "higher-order function", "functools.wraps", "wrapper", "args", "kwargs"],
+                "sampleIdealAnswer": "A decorator is a callable that takes a function and returns a wrapper function that closes over the original function. Using @functools.wraps(func) copies metadata such as __name__ and __doc__ from the wrapped function to the wrapper.",
             },
             {
                 "topic": "Global Interpreter Lock (GIL)",
                 "questionText": "What is the Python Global Interpreter Lock (GIL)? How does it affect CPU-bound vs I/O-bound concurrency?",
                 "expectedConcepts": ["gil", "cpython", "mutex", "cpu-bound", "io-bound", "threading", "multiprocessing"],
-                "sampleIdealAnswer": "The GIL is a mutex in CPython preventing multiple threads from executing bytecode concurrently. I/O-bound operations release the GIL during network/disk waits, so threading works well. CPU-bound tasks require multiprocessing to utilize multiple CPU cores."
-            }
+                "sampleIdealAnswer": "The GIL is a mutex in CPython ensuring only one thread executes Python bytecode at a time. Threading works well for I/O-bound tasks because the GIL is released during I/O waits, whereas CPU-bound parallelism requires multiprocessing or native extensions.",
+            },
+            {
+                "topic": "Generators & Lazy Evaluation",
+                "questionText": "How do generators and the yield keyword work in Python, and why are they more memory-efficient than returning a full list?",
+                "expectedConcepts": ["yield", "iterator", "lazy evaluation", "memory", "state", "stopiteration"],
+                "sampleIdealAnswer": "A generator function suspends execution at each yield statement, preserving its local frame and yielding one item on demand rather than materializing the entire sequence in memory.",
+            },
         ],
         "Advanced": [
             {
                 "topic": "Metaclasses & Descriptors",
-                "questionText": "What are descriptors and metaclasses in Python? How do __get__ and __new__ operate during class construction?",
+                "questionText": "What are descriptors and metaclasses in Python? How do __get__ and __new__ operate during attribute lookup and class creation?",
                 "expectedConcepts": ["descriptor", "metaclass", "__get__", "__set__", "__new__", "type", "attribute lookup"],
-                "sampleIdealAnswer": "Descriptors define __get__, __set__, or __delete__ to override attribute lookup (used in properties and ORM fields). Metaclasses inherit from type and override __new__ to customize class creation dynamically."
-            }
-        ]
+                "sampleIdealAnswer": "Descriptors implement __get__, __set__, or __delete__ to customize attribute access (powering @property and ORM fields). Metaclasses inherit from type and override __new__ or __init__ to customize class creation itself.",
+            },
+        ],
+    },
+    "JavaScript": {
+        "Beginner": [
+            {
+                "topic": "Closures & Lexical Scope",
+                "questionText": "What is a closure in JavaScript, and what practical problem does it solve?",
+                "expectedConcepts": ["closure", "lexical scope", "outer function", "private state", "callback"],
+                "sampleIdealAnswer": "A closure is formed when an inner function retains access to variables from its outer lexical scope even after the outer function has finished executing. Closures are commonly used for data encapsulation, factory functions, and preserving state in callbacks.",
+            },
+            {
+                "topic": "var, let, and const & Hoisting",
+                "questionText": "How do var, let, and const differ in JavaScript scoping, hoisting, and the Temporal Dead Zone?",
+                "expectedConcepts": ["function scope", "block scope", "hoisting", "temporal dead zone", "reassignment"],
+                "sampleIdealAnswer": "var is function-scoped and hoisted with an initial value of undefined. let and const are block-scoped and hoisted without initialization into the Temporal Dead Zone until their declaration executes; const additionally disallows variable reassignment.",
+            },
+        ],
+        "Intermediate": [
+            {
+                "topic": "Event Loop, Microtasks & Macrotasks",
+                "questionText": "Explain how the JavaScript Event Loop schedules Call Stack execution, Microtasks, and Macrotasks.",
+                "expectedConcepts": ["call stack", "microtask queue", "macrotask", "promise", "settimeout", "event loop"],
+                "sampleIdealAnswer": "JavaScript executes synchronous code on the Call Stack. Once the stack clears, the Event Loop drains the entire Microtask Queue (Promise callbacks, queueMicrotask) before picking the next task from the Macrotask Queue (setTimeout, I/O events).",
+            },
+            {
+                "topic": "Prototypal Inheritance & this Binding",
+                "questionText": "How does prototypal inheritance work in JavaScript, and how is the value of 'this' determined inside regular vs arrow functions?",
+                "expectedConcepts": ["prototype chain", "__proto__", "this", "arrow function", "lexical", "call/apply/bind"],
+                "sampleIdealAnswer": "Objects delegate property lookups along their prototype chain (__proto__) up to Object.prototype. Regular functions bind 'this' dynamically by call site (or explicitly via call/apply/bind), whereas arrow functions capture 'this' lexically from their enclosing scope.",
+            },
+        ],
+        "Advanced": [
+            {
+                "topic": "Memory Leaks & Garbage Collection",
+                "questionText": "How does mark-and-sweep garbage collection work in V8, and what common patterns cause memory leaks in single-page JavaScript apps?",
+                "expectedConcepts": ["mark-and-sweep", "reachability", "detached dom", "timers", "closures", "weakmap"],
+                "sampleIdealAnswer": "V8's mark-and-sweep collector traverses reachable references from GC roots and reclaims unreachable heap objects. Memory leaks typically occur from unremoved event listeners, forgotten intervals, global caches, or closures holding detached DOM nodes; WeakMap/WeakSet help avoid retaining keys.",
+            },
+        ],
     },
     "React": {
         "Beginner": [
             {
                 "topic": "State vs Props & Immutability",
                 "questionText": "What is the difference between props and state in React? Why should you never mutate state directly?",
-                "expectedConcepts": ["props", "state", "immutability", "re-render", "usestate", "unidirectional data flow"],
-                "sampleIdealAnswer": "Props are read-only inputs passed from parents to configure children. State is internal data managed within the component using useState. Direct mutation fails because React compares state references shallowly; mutating in-place prevents re-renders."
-            }
+                "expectedConcepts": ["props", "state", "immutability", "re-render", "usestate", "unidirectional"],
+                "sampleIdealAnswer": "Props are read-only inputs passed from parent components, while state is component-owned mutable data managed via hooks like useState. Direct mutation fails to update object references, causing React's shallow comparison to skip re-rendering.",
+            },
+            {
+                "topic": "Controlled vs Uncontrolled Components",
+                "questionText": "What is the difference between controlled and uncontrolled form components in React, and when would you use each?",
+                "expectedConcepts": ["controlled", "uncontrolled", "state", "useref", "onchange", "single source of truth"],
+                "sampleIdealAnswer": "Controlled components store form input values in React state and update via onChange handlers, making validation and conditional UI straightforward. Uncontrolled components let the DOM hold the value and read it via useRef, useful for simple forms or file inputs.",
+            },
         ],
         "Intermediate": [
             {
                 "topic": "Virtual DOM & Reconciliation (Fiber)",
-                "questionText": "How does React Virtual DOM and the Fiber Reconciliation algorithm work? Why are keys required in lists?",
-                "expectedConcepts": ["virtual dom", "reconciliation", "fiber", "diffing", "keys", "reflow", "repaint", "batching"],
-                "sampleIdealAnswer": "React maintains an in-memory Virtual DOM tree. When state changes, a new tree is diffed using Fiber heuristics O(n) to batch minimal real DOM mutations. Keys provide stable identities so React tracks added, removed, or reordered items efficiently."
+                "questionText": "How does React's Virtual DOM and Fiber reconciliation work? Why are stable keys required when rendering lists?",
+                "expectedConcepts": ["virtual dom", "reconciliation", "fiber", "diffing", "keys", "batching"],
+                "sampleIdealAnswer": "React compares the previous and next Virtual DOM trees using Fiber heuristics to compute minimal DOM mutations. Stable keys uniquely identify list items across renders so React preserves component state instead of mismatching reordered elements (as index keys do).",
             },
             {
                 "topic": "useEffect Hook & Stale Closures",
                 "questionText": "Explain the purpose of the useEffect dependency array and cleanup function. How do stale closures occur?",
                 "expectedConcepts": ["useeffect", "dependency array", "cleanup", "stale closure", "abortcontroller", "unmount"],
-                "sampleIdealAnswer": "The dependency array controls effect re-execution. Omitted dependencies cause stale closures by referencing outdated variables from prior renders. The cleanup function runs before the effect re-runs and before unmount to clear timers, listeners, or active fetch requests."
-            }
+                "sampleIdealAnswer": "The dependency array tells React when to re-run an effect. Omitting reactive values leaves the callback capturing outdated variables from an earlier render (stale closure). Returning a cleanup function cancels timers, subscriptions, or fetch requests via AbortController before re-runs and unmount.",
+            },
         ],
         "Advanced": [
             {
                 "topic": "React 18 Concurrent Features & Server Components",
                 "questionText": "Explain React 18 Concurrent features (useTransition, useDeferredValue) and compare React Server Components with traditional SSR.",
-                "expectedConcepts": ["concurrent mode", "usetransition", "usedeferredvalue", "react server components", "rsc", "zero bundle size", "streaming"],
-                "sampleIdealAnswer": "Concurrent Mode enables interruptible rendering so urgent input updates aren't blocked by slow background renders. React Server Components execute exclusively on the server, accessing databases directly with zero client bundle impact."
-            }
-        ]
+                "expectedConcepts": ["concurrent", "usetransition", "usedeferredvalue", "server components", "zero bundle", "streaming"],
+                "sampleIdealAnswer": "Concurrent rendering lets React interrupt non-urgent state transitions (marked with useTransition) so typing or clicks remain responsive. React Server Components render solely on the server without shipping component JavaScript to the client bundle, unlike SSR which hydrates components client-side.",
+            },
+        ],
     },
     "SQL": {
         "Beginner": [
             {
                 "topic": "Joins (Inner, Left, Right, Full)",
-                "questionText": "Explain the differences between INNER JOIN, LEFT JOIN, RIGHT JOIN, and FULL OUTER JOIN with examples. When do NULLs appear?",
-                "expectedConcepts": ["inner join", "left join", "right join", "full outer join", "null", "foreign key", "matching"],
-                "sampleIdealAnswer": "INNER JOIN returns matching rows between tables. LEFT JOIN returns all left rows plus matching right rows (NULL if unmatched). RIGHT JOIN returns all right rows plus matching left. FULL OUTER JOIN returns all rows from both tables, filling with NULL wherever matches are absent."
-            }
+                "questionText": "Explain the differences between INNER JOIN, LEFT JOIN, RIGHT JOIN, and FULL OUTER JOIN. When do NULL values appear?",
+                "expectedConcepts": ["inner join", "left join", "right join", "full outer join", "null", "matching rows"],
+                "sampleIdealAnswer": "INNER JOIN returns only rows with matches in both tables. LEFT JOIN keeps all rows from the left table and fills unmatched right columns with NULL; RIGHT JOIN does the inverse. FULL OUTER JOIN preserves all rows from both tables with NULLs where matches do not exist.",
+            },
+            {
+                "topic": "WHERE vs HAVING & GROUP BY",
+                "questionText": "What is the difference between WHERE and HAVING clauses in SQL, and in what order are they evaluated?",
+                "expectedConcepts": ["where", "having", "group by", "aggregate", "row-level", "execution order"],
+                "sampleIdealAnswer": "WHERE filters individual rows before grouping occurs and cannot reference aggregate functions. HAVING filters grouped buckets after GROUP BY and aggregates (such as COUNT or SUM) have been computed.",
+            },
         ],
         "Intermediate": [
             {
                 "topic": "Database Indexing & B-Trees",
-                "questionText": "How do database indexes work? What is the difference between Clustered and Non-Clustered indexes, and what is the trade-off with write operations?",
-                "expectedConcepts": ["index", "b-tree", "clustered", "non-clustered", "primary key", "pointer", "write overhead", "insert"],
-                "sampleIdealAnswer": "Indexes use B+ Trees to accelerate lookups to O(log n). A clustered index dictates the physical on-disk row order (1 per table). Non-clustered indexes store sorted keys with row pointers. Indexes speed SELECTs but slow down INSERT/UPDATE/DELETE due to index maintenance."
+                "questionText": "How do database indexes work? What is the difference between Clustered and Non-Clustered indexes, and what is the trade-off with writes?",
+                "expectedConcepts": ["index", "b-tree", "clustered", "non-clustered", "write overhead", "lookup"],
+                "sampleIdealAnswer": "Indexes organize search keys in balanced B+ Trees for O(log n) lookups. A clustered index determines the physical storage order of table rows (one per table), whereas non-clustered indexes store sorted keys plus row pointers. Indexes speed up reads at the cost of slower INSERT/UPDATE/DELETE writes and extra disk space.",
             },
             {
                 "topic": "ACID Properties & Transaction Isolation",
-                "questionText": "Explain ACID properties in relational databases and describe the four transaction isolation levels.",
-                "expectedConcepts": ["atomicity", "consistency", "isolation", "durability", "read committed", "repeatable read", "serializable", "dirty read"],
-                "sampleIdealAnswer": "ACID ensures reliability: Atomicity (all or nothing), Consistency (valid state), Isolation (concurrency control), Durability (persisted commits). The four isolation levels are Read Uncommitted, Read Committed, Repeatable Read, and Serializable."
-            }
+                "questionText": "Explain ACID properties in relational databases and describe the four standard transaction isolation levels.",
+                "expectedConcepts": ["atomicity", "consistency", "isolation", "durability", "read committed", "repeatable read", "serializable"],
+                "sampleIdealAnswer": "ACID guarantees Atomicity (all-or-nothing rollback), Consistency (constraints preserved), Isolation (concurrent transaction separation), and Durability (committed writes survive crashes). Isolation levels—Read Uncommitted, Read Committed, Repeatable Read, and Serializable—trade concurrency for protection against dirty, non-repeatable, and phantom reads.",
+            },
         ],
         "Advanced": [
             {
-                "topic": "Window Functions & Query Optimization (EXPLAIN ANALYZE)",
-                "questionText": "How do SQL Window Functions (ROW_NUMBER, RANK, DENSE_RANK) differ from GROUP BY? How do you diagnose query plans with EXPLAIN ANALYZE?",
-                "expectedConcepts": ["window function", "over", "partition by", "row_number", "rank", "dense_rank", "explain analyze", "sequential scan", "index scan"],
-                "sampleIdealAnswer": "Window functions perform calculations across a subset of rows without collapsing them into summary rows like GROUP BY. EXPLAIN ANALYZE shows actual runtime execution plans, identifying sequential table scans vs index seeks."
-            }
-        ]
+                "topic": "Window Functions & Query Optimization",
+                "questionText": "How do SQL Window Functions (ROW_NUMBER, RANK, DENSE_RANK) differ from GROUP BY, and how do you diagnose slow queries with EXPLAIN ANALYZE?",
+                "expectedConcepts": ["window function", "over", "partition by", "row_number", "rank", "explain analyze", "sequential scan"],
+                "sampleIdealAnswer": "Window functions compute rankings or running aggregates over a partition via OVER(...) without collapsing rows like GROUP BY. EXPLAIN ANALYZE executes the query and reports actual row estimates, join strategies, and whether slow sequential scans occurred instead of index scans.",
+            },
+        ],
     },
     "HR": {
         "Beginner": [
             {
                 "topic": "Self Introduction & Career Motivation",
-                "questionText": "Tell me about yourself. What motivated you to choose software engineering and why do you want to join our team?",
-                "expectedConcepts": ["present", "past", "future", "projects", "skills", "problem solving", "passion", "alignment"],
-                "sampleIdealAnswer": "Follow the Present-Past-Future framework: highlight current academic and technical skills, discuss key projects built, and articulate clear alignment with the company's engineering values and growth opportunities."
-            }
+                "questionText": "Tell me about your technical background and what motivated you to pursue software engineering.",
+                "expectedConcepts": ["projects", "skills", "problem solving", "motivation", "learning"],
+                "sampleIdealAnswer": "Present a concise arc covering your current skills and degree focus, one or two hands-on engineering projects and what you learned from them, and how your goals align with solving real engineering problems.",
+            },
         ],
         "Intermediate": [
             {
                 "topic": "Conflict Resolution (STAR Method)",
                 "questionText": "Describe a disagreement you had with a teammate regarding a technical design choice. How did you resolve it?",
-                "expectedConcepts": ["situation", "task", "action", "result", "communication", "data-driven", "prototype", "compromise"],
-                "sampleIdealAnswer": "Structure using STAR: Situation (context of dispute), Task (shared goal), Action (scheduled sync, prototyped both solutions, evaluated with data), Result (consensus reached, project delivered on time with strong team trust)."
-            }
+                "expectedConcepts": ["situation", "task", "action", "result", "communication", "trade-offs", "data"],
+                "sampleIdealAnswer": "Use the STAR framework: outline the Situation and shared Task, explain the Action (listening objectively, comparing trade-offs or prototyping both options with metrics), and share the measurable Result and team alignment.",
+            },
         ],
         "Advanced": [
             {
                 "topic": "Handling Failure & Pressure",
-                "questionText": "Tell me about a time when a project deadline was at risk or unexpected production issues arose. How did you react?",
-                "expectedConcepts": ["accountability", "proactive communication", "root cause", "mitigation", "post-mortem", "learning"],
-                "sampleIdealAnswer": "Demonstrate proactive ownership: alerted stakeholders early with revised timeline, isolated root cause systematically, implemented mitigation steps, and conducted a post-mortem to prevent recurrences."
-            }
-        ]
-    }
+                "questionText": "Tell me about a time when a project deadline was at risk or an unexpected bug reached production. How did you handle it?",
+                "expectedConcepts": ["ownership", "communication", "root cause", "mitigation", "post-mortem"],
+                "sampleIdealAnswer": "Show ownership and calm execution: communicate impact early to stakeholders, isolate the root cause, ship a safe mitigation/rollback, and follow up with a blameless post-mortem and automated regression check.",
+            },
+        ],
+    },
 }
+
+
+def _find_tech_key(technology: str) -> Optional[str]:
+    low = technology.strip().lower()
+    for key in PRELOADED_QUESTIONS:
+        if key.lower() == low:
+            return key
+    return None
+
+
+def _topic_guidance_for(technology: str) -> str:
+    low = technology.strip().lower()
+    topics = TECHNOLOGY_TOPIC_MAP.get(low)
+    if topics:
+        return f"Distribute questions across core {technology} domains such as: {', '.join(topics)}."
+    return (
+        f"Cover diverse core concepts, internal mechanics, error handling, and real-world usage "
+        f"strictly within {technology}."
+    )
 
 
 class BaseAIProvider(abc.ABC):
     @abc.abstractmethod
     async def generate_questions(
-        self, technology: str, difficulty: str, interview_type: str, number_of_questions: int
+        self,
+        technology: str,
+        difficulty: str,
+        interview_type: str,
+        number_of_questions: int,
+        weak_topics: Optional[List[str]] = None,
+        avoid_questions: Optional[List[str]] = None,
     ) -> List[QuestionItem]:
         pass
 
     @abc.abstractmethod
     async def evaluate_answer(
-        self, question: str, expected_concepts: List[str], student_answer: str, technology: str
+        self,
+        question: str,
+        expected_concepts: List[str],
+        student_answer: str,
+        technology: str,
+        difficulty: str = "Intermediate",
     ) -> EvaluationResponse:
         pass
+
+    async def evaluate_batch(
+        self,
+        items: List[Dict[str, Any]],
+        technology: str,
+        difficulty: str = "Intermediate",
+    ) -> Tuple[List[EvaluationResponse], int]:
+        results: List[EvaluationResponse] = []
+        ai_calls = 0
+        for item in items:
+            ans = item.get("studentAnswer", "")
+            res = await self.evaluate_answer(
+                question=item["question"],
+                expected_concepts=item.get("expectedConcepts") or [],
+                student_answer=ans,
+                technology=technology,
+                difficulty=item.get("difficulty") or difficulty,
+            )
+            if not is_empty_answer(ans):
+                ai_calls += 1
+            results.append(res)
+        return results, ai_calls
 
 
 class MockAIProvider(BaseAIProvider):
     """
-    Transparent, deterministic rule-based evaluation engine and realistic question generator.
-    Clearly identified as 'mock' provider as required by specifications.
+    Transparent, deterministic rule-based evaluation engine and question generator
+    for development/testing when AI_PROVIDER=mock.
+    Uses the identical 5-pillar scoring rubric (40/20/20/10/10) as live providers.
     """
 
     async def generate_questions(
-        self, technology: str, difficulty: str, interview_type: str, number_of_questions: int
+        self,
+        technology: str,
+        difficulty: str,
+        interview_type: str,
+        number_of_questions: int,
+        weak_topics: Optional[List[str]] = None,
+        avoid_questions: Optional[List[str]] = None,
     ) -> List[QuestionItem]:
-        tech_key = technology if technology in PRELOADED_QUESTIONS else "Java"
+        tech_key = _find_tech_key(technology) or "Java"
         diff_key = difficulty if difficulty in ["Beginner", "Intermediate", "Advanced"] else "Intermediate"
+        avoid_list = list(avoid_questions or [])
 
-        questions_list: List[Dict[str, Any]] = []
-
-        if interview_type == "HR":
-            questions_list = PRELOADED_QUESTIONS.get("HR", {}).get(diff_key, [])
-            if not questions_list:
-                questions_list = PRELOADED_QUESTIONS.get("HR", {}).get("Intermediate", [])
-        elif interview_type == "Mixed":
-            tech_q = PRELOADED_QUESTIONS.get(tech_key, {}).get(diff_key, [])
-            hr_q = PRELOADED_QUESTIONS.get("HR", {}).get(diff_key, []) or PRELOADED_QUESTIONS.get("HR", {}).get("Intermediate", [])
-            questions_list = tech_q + hr_q
+        pool: List[Dict[str, Any]] = []
+        if interview_type.strip().lower() == "hr":
+            pool.extend(PRELOADED_QUESTIONS.get("HR", {}).get(diff_key, []))
+            for d in ["Intermediate", "Beginner", "Advanced"]:
+                if d != diff_key:
+                    pool.extend(PRELOADED_QUESTIONS.get("HR", {}).get(d, []))
+        elif interview_type.strip().lower() == "mixed":
+            tech_pool = list(PRELOADED_QUESTIONS.get(tech_key, {}).get(diff_key, []))
+            for d in ["Intermediate", "Beginner", "Advanced"]:
+                if d != diff_key:
+                    tech_pool.extend(PRELOADED_QUESTIONS.get(tech_key, {}).get(d, []))
+            hr_pool = list(PRELOADED_QUESTIONS.get("HR", {}).get(diff_key, []))
+            for d in ["Intermediate", "Beginner", "Advanced"]:
+                if d != diff_key:
+                    hr_pool.extend(PRELOADED_QUESTIONS.get("HR", {}).get(d, []))
+            # Interleave technical and HR questions
+            max_len = max(len(tech_pool), len(hr_pool))
+            for i in range(max_len):
+                if i < len(tech_pool):
+                    pool.append(tech_pool[i])
+                if i < len(hr_pool):
+                    pool.append(hr_pool[i])
         else:
-            # Technical
-            questions_list = PRELOADED_QUESTIONS.get(tech_key, {}).get(diff_key, [])
-            if not questions_list:
-                for d in ["Intermediate", "Beginner", "Advanced"]:
-                    questions_list.extend(PRELOADED_QUESTIONS.get(tech_key, {}).get(d, []))
+            # Strict single-technology Technical pool (never mixes in unrelated technologies)
+            pool.extend(PRELOADED_QUESTIONS.get(tech_key, {}).get(diff_key, []))
+            for d in ["Intermediate", "Beginner", "Advanced"]:
+                if d != diff_key:
+                    pool.extend(PRELOADED_QUESTIONS.get(tech_key, {}).get(d, []))
 
-        if len(questions_list) < number_of_questions:
-            for t in ["Java", "Python", "React", "SQL"]:
-                if t != tech_key:
-                    questions_list.extend(PRELOADED_QUESTIONS.get(t, {}).get("Intermediate", []))
-
-        selected = questions_list[:number_of_questions]
+        # Prioritize weak topics if provided
+        if weak_topics:
+            weak_lower = [w.lower() for w in weak_topics if w.strip()]
+            pool.sort(
+                key=lambda q: 0
+                if any(w in q["topic"].lower() or w in q["questionText"].lower() for w in weak_lower)
+                else 1
+            )
 
         items: List[QuestionItem] = []
-        for idx, q in enumerate(selected):
-            raw_item = {
-                "questionId": f"q-{technology.lower()[:3]}-{idx+1}-{uuid.uuid4().hex[:6]}",
-                "questionText": q["questionText"],
-                "topic": q["topic"],
-                "difficulty": difficulty,
-                "expectedConcepts": q.get("expectedConcepts", []),
-                "sampleIdealAnswer": q.get("sampleIdealAnswer", "")
-            }
-            # Explicit Pydantic validation
-            items.append(QuestionItem.model_validate(raw_item))
+        seen_texts = list(avoid_list)
+        for idx, q in enumerate(pool):
+            q_text = q["questionText"]
+            if is_similar_question(q_text, seen_texts):
+                continue
+            seen_texts.append(q_text)
+            items.append(
+                QuestionItem.model_validate(
+                    {
+                        "questionId": f"q-{tech_key.lower()[:3]}-{idx + 1}-{uuid.uuid4().hex[:6]}",
+                        "questionText": q_text,
+                        "topic": q["topic"],
+                        "difficulty": diff_key,
+                        "expectedConcepts": q.get("expectedConcepts", []),
+                        "sampleIdealAnswer": q.get("sampleIdealAnswer", ""),
+                    }
+                )
+            )
+            if len(items) >= number_of_questions:
+                break
+
         return items
 
     async def evaluate_answer(
-        self, question: str, expected_concepts: List[str], student_answer: str, technology: str
+        self,
+        question: str,
+        expected_concepts: List[str],
+        student_answer: str,
+        technology: str,
+        difficulty: str = "Intermediate",
     ) -> EvaluationResponse:
+        if is_empty_answer(student_answer):
+            return EvaluationResponse.model_validate(
+                build_empty_evaluation_payload(
+                    question=question,
+                    expected_concepts=expected_concepts,
+                    technology=technology,
+                    provider_name="mock",
+                )
+            )
+
         answer = student_answer.strip()
         lower_ans = answer.lower()
         words = answer.split()
         word_count = len(words)
 
-        # Empty or skipped answer case
-        if word_count == 0 or answer == "[No response provided]":
-            return EvaluationResponse.model_validate({
-                "score": 0,
-                "correctness": 0,
-                "relevance": 0,
-                "completeness": 0,
-                "strengths": [],
-                "weaknesses": ["Question was skipped or submitted with empty text."],
-                "missingConcepts": expected_concepts,
-                "missedConcepts": expected_concepts,
-                "matchedConcepts": [],
-                "improvements": ["Review the benchmark model answer to master this foundational topic."],
-                "improvementSuggestions": ["Review the benchmark model answer to master this foundational topic."],
-                "modelAnswer": "A complete technical answer should address the core definition, architecture mechanisms, and practical trade-offs.",
-                "explanation": "Score is 0 because no response was submitted. Marks require demonstrable engagement with technical concepts.",
-                "provider": "mock"
-            })
-
-        # 1. Technical Concept & Keyword Coverage (0 - 100)
-        matched = []
-        missed = []
-        for c in expected_concepts:
-            c_low = c.lower().strip()
-            tokens = c_low.split()
-            if c_low in lower_ans or any(t in lower_ans for t in tokens if len(t) > 3):
+        matched: List[str] = []
+        missed: List[str] = []
+        for c in ensure_str_list(expected_concepts):
+            c_low = c.lower()
+            tokens = [t for t in c_low.split() if len(t) > 3]
+            if c_low in lower_ans or (tokens and any(t in lower_ans for t in tokens)):
                 matched.append(c)
             else:
                 missed.append(c)
 
-        ratio = (len(matched) / len(expected_concepts)) if expected_concepts else 0.85
-        correctness = min(100, max(20, int(ratio * 95) + (5 if word_count >= 25 else 0)))
+        question_tokens = {w.strip("?,.:;()[]") for w in question.lower().split() if len(w.strip("?,.:;()[]")) > 3}
+        tech_token = technology.strip().lower()
+        q_overlap = sum(1 for t in question_tokens if t in lower_ans)
+        tech_mentioned = bool(tech_token and tech_token in lower_ans)
 
-        # 2. Completeness (0 - 100)
-        if word_count < 10:
-            completeness = 25
-        elif word_count < 25:
-            completeness = 50
-        elif word_count < 60:
-            completeness = 75
-        elif word_count < 120:
-            completeness = 90
+        ratio = (len(matched) / len(expected_concepts)) if expected_concepts else (0.75 if q_overlap >= 2 else 0.25)
+
+        # Relevance (0-100): strictly low when neither concepts nor question/tech terms appear
+        if len(matched) == 0 and q_overlap == 0 and not tech_mentioned:
+            relevance = 15
+        elif len(matched) == 0 and q_overlap == 1 and not tech_mentioned:
+            relevance = 35
         else:
-            completeness = 95
+            relevance = min(100, 50 + int(ratio * 40) + min(10, q_overlap * 5))
 
-        # 3. Relevance (0 - 100)
-        relevance = 60
-        if ratio >= 0.5 or any(k in lower_ans for k in question.lower().split() if len(k) > 4):
-            relevance = min(100, 70 + int(ratio * 30))
+        # Correctness (0-100): derived from concept alignment without rewarding verbosity
+        correctness = min(100, max(15, int(ratio * 90) + (10 if ratio >= 0.6 else 0)))
 
-        # Overall composite score (0 - 100)
-        total_score = min(100, max(15, int((correctness * 0.45) + (relevance * 0.30) + (completeness * 0.25))))
+        # Completeness (0-100): concept coverage weighted heavily; concise accurate answers aren't heavily penalized
+        if expected_concepts:
+            completeness = min(100, int(ratio * 95) + (5 if word_count >= 15 and ratio >= 0.5 else 0))
+        else:
+            completeness = 70 if word_count >= 15 else 45
 
-        # Strengths & Weaknesses
-        strengths = []
+        # Clarity (0-100): structured concise communication
+        sentence_count = max(1, answer.count(".") + answer.count("\n") + 1)
+        clarity = 80 if word_count >= 12 and sentence_count >= 2 else (65 if word_count >= 8 else 45)
+
+        # Practical understanding (0-100): checks for example/trade-off indicators
+        example_markers = ("example", "for instance", "such as", "e.g.", "o(", "trade-off", "because", "when ")
+        has_example = any(m in lower_ans for m in example_markers)
+        practical = min(100, (80 if has_example else 55) if ratio >= 0.4 else 30)
+
+        composite, adj_correctness, adj_completeness = compute_weighted_score(
+            correctness=correctness,
+            relevance=relevance,
+            completeness=completeness,
+            clarity=clarity,
+            practical_understanding=practical,
+        )
+
+        strengths: List[str] = []
         if matched:
-            strengths.append(f"Accurately addressed key technical mechanisms: {', '.join(matched[:3])}.")
-        if word_count >= 30 and ratio >= 0.4:
-            strengths.append("Provided structured phrasing with good contextual flow.")
-        if not strengths:
-            strengths.append("Demonstrated basic familiarity with the question domain.")
+            strengths.append(f"Addressed key expected concepts: {', '.join(matched[:4])}.")
+        if has_example and relevance > 40:
+            strengths.append("Included practical reasoning or example context.")
+        if not strengths and relevance > 20:
+            strengths.append("Attempted to respond within the question domain.")
 
-        weaknesses = []
+        weaknesses: List[str] = []
+        if relevance <= 20:
+            weaknesses.append("The answer does not address the question or expected technology domain.")
         if missed:
-            weaknesses.append(f"Omitted critical architectural components: {', '.join(missed[:3])}.")
-        if word_count < 25:
-            weaknesses.append("Response is excessively brief; technical rounds require thorough explanation of trade-offs.")
-        if not weaknesses:
-            weaknesses.append("Can further elevate the response by contrasting with related alternatives or profiling benchmarks.")
+            weaknesses.append(f"Missed important concepts: {', '.join(missed[:4])}.")
+        if word_count < 12 and relevance > 20:
+            weaknesses.append("Explanation is brief and lacks mechanism details.")
 
-        improvements = [
-            f"Study internal implementation specifics in official {technology} documentation for: {', '.join(missed[:2]) if missed else 'production edge-cases'}.",
-            "Structure future answers with: 1) Definition, 2) Internal mechanism, 3) Real-world example, 4) Concurrency / memory trade-off."
-        ]
+        improvements: List[str] = []
+        if missed:
+            improvements.append(f"Explicitly explain these omitted concepts in {technology}: {', '.join(missed[:3])}.")
+        if not has_example:
+            improvements.append("Add one concise practical example or edge case to show applied understanding.")
+        if not improvements:
+            improvements.append(f"Compare trade-offs and performance characteristics relevant to {technology}.")
 
-        explanation = (
-            f"Candidate awarded {total_score}/100 based on {len(matched)}/{len(expected_concepts)} concept hits. "
-            f"Correctness is rated at {correctness}%, relevance at {relevance}%, and completeness at {completeness}%. "
-            f"{'Strong domain knowledge exhibited.' if total_score >= 75 else 'Review omitted concepts to achieve full marks.'}"
-        )
-
+        concept_list_str = ", ".join(ensure_str_list(expected_concepts)[:4]) or "the core mechanism"
         model_answer = (
-            f"An ideal {technology} answer addresses: "
-            f"1) Core definition and purpose, 2) Internal architectural mechanisms ({', '.join(expected_concepts[:3])}), "
-            f"3) Runtime lifecycle/memory impact, and 4) Production trade-offs."
+            f"A strong {technology} ({difficulty}) answer clearly defines the concept, explains how "
+            f"{concept_list_str} operate under the hood, and gives a brief real-world example."
+        )
+        why_better = (
+            f"The suggested answer directly covers {concept_list_str} in a logical structure with a practical example"
+            + (f", whereas your response omitted {', '.join(missed[:2])}." if missed else ".")
+        )
+        explanation = (
+            f"Composite score {composite}/100 (Correctness {adj_correctness}% × 40%, "
+            f"Relevance {relevance}% × 20%, Completeness {adj_completeness}% × 20%, "
+            f"Clarity {clarity}% × 10%, Practical {practical}% × 10%). "
+            f"Matched {len(matched)} of {len(expected_concepts)} expected concept(s)."
         )
 
-        return EvaluationResponse.model_validate({
-            "score": total_score,
-            "correctness": correctness,
-            "relevance": relevance,
-            "completeness": completeness,
-            "strengths": strengths,
-            "weaknesses": weaknesses,
-            "missingConcepts": missed,
-            "missedConcepts": missed,
-            "matchedConcepts": matched,
-            "improvements": improvements,
-            "improvementSuggestions": improvements,
-            "modelAnswer": model_answer,
-            "explanation": explanation,
-            "provider": "mock"
-        })
-
-
-class GeminiAIProvider(BaseAIProvider):
-    """
-    Live Google Gemini LLM API provider.
-    Calls Gemini API with structured JSON output.
-    Does NOT use silent mock fallback: raises descriptive errors if the service is unreachable.
-    """
-
-    def __init__(self, api_key: str, model_name: str = "gemini-1.5-flash", client: Optional[httpx.AsyncClient] = None):
-        if not api_key or not api_key.strip():
-            raise ValueError("GEMINI_API_KEY must not be empty when using Gemini provider.")
-        self.api_key = api_key.strip()
-        self.model_name = model_name or "gemini-1.5-flash"
-        self._custom_client = client
-
-    async def generate_questions(
-        self, technology: str, difficulty: str, interview_type: str, number_of_questions: int
-    ) -> List[QuestionItem]:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_name}:generateContent?key={self.api_key}"
-
-        prompt = f"""Generate {number_of_questions} realistic {difficulty} interview questions for {technology} in an {interview_type} round.
-Return a valid JSON array of objects with keys:
-- questionId: unique string
-- questionText: string
-- topic: string
-- difficulty: string
-- expectedConcepts: array of 4-6 strings
-- sampleIdealAnswer: string
-Return ONLY raw JSON array with no surrounding markdown formatting."""
-
-        async def _call(cli: httpx.AsyncClient):
-            res = await cli.post(
-                url,
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}
-                }
-            )
-            return res
-
-        try:
-            if self._custom_client:
-                res = await _call(self._custom_client)
-            else:
-                async with httpx.AsyncClient(timeout=25.0) as cli:
-                    res = await _call(cli)
-        except Exception as e:
-            raise RuntimeError(f"Gemini API request failed: {e}") from e
-
-        if res.status_code != 200:
-            raise RuntimeError(f"Gemini API returned HTTP {res.status_code}: {res.text}")
-
-        try:
-            data = res.json()
-            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            if text.startswith("```json"):
-                text = text[7:]
-            if text.endswith("```"):
-                text = text[:-3]
-            parsed = json.loads(text.strip())
-        except Exception as e:
-            raise RuntimeError(f"Failed to parse Gemini response as JSON: {e}") from e
-
-        if not isinstance(parsed, list):
-            if isinstance(parsed, dict) and "questions" in parsed:
-                parsed = parsed["questions"]
-            else:
-                raise RuntimeError(f"Expected array of questions from Gemini, got {type(parsed)}")
-
-        items: List[QuestionItem] = []
-        for q in parsed[:number_of_questions]:
-            if not isinstance(q, dict):
-                raise RuntimeError(f"Expected question item to be a JSON object, got {type(q)}")
-            question_text = q.get("questionText")
-            if not question_text or not str(question_text).strip():
-                raise RuntimeError("Incomplete Gemini question item: 'questionText' is missing or empty.")
-            topic = q.get("topic") or technology
-            q_difficulty = q.get("difficulty") or difficulty
-            expected_concepts = q.get("expectedConcepts", [])
-            sample_answer = q.get("sampleIdealAnswer")
-
-            validated_item = QuestionItem.model_validate({
-                "questionId": str(q.get("questionId") or f"q-{uuid.uuid4().hex[:8]}"),
-                "questionText": str(question_text).strip(),
-                "topic": str(topic).strip(),
-                "difficulty": str(q_difficulty).strip(),
-                "expectedConcepts": expected_concepts if isinstance(expected_concepts, list) else [],
-                "sampleIdealAnswer": str(sample_answer).strip() if sample_answer else None
-            })
-            items.append(validated_item)
-
-        if not items:
-            raise RuntimeError("Gemini generated zero questions.")
-
-        return items
-
-    async def evaluate_answer(
-        self, question: str, expected_concepts: List[str], student_answer: str, technology: str
-    ) -> EvaluationResponse:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_name}:generateContent?key={self.api_key}"
-
-        prompt = f"""You are a Principal Software Engineer evaluating a candidate's answer for a {technology} technical interview.
-Question: {question}
-Expected Concepts: {expected_concepts}
-Candidate Answer: {student_answer if student_answer.strip() else "[No response provided]"}
-
-Evaluate and return a JSON object with:
-- score: int (0-100)
-- correctness: int (0-100)
-- relevance: int (0-100)
-- completeness: int (0-100)
-- strengths: list of strings (concrete positive observations)
-- weaknesses: list of strings (concrete omissions or inaccuracies)
-- missingConcepts: list of strings (expected concepts not mentioned)
-- matchedConcepts: list of strings (expected concepts covered)
-- improvements: list of strings (actionable guidance)
-- modelAnswer: string (benchmark ideal answer)
-- explanation: string (detailed explanation of marks awarded/deducted)
-
-Return ONLY raw JSON with no markdown wrapping."""
-
-        async def _call(cli: httpx.AsyncClient):
-            res = await cli.post(
-                url,
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}
-                }
-            )
-            return res
-
-        try:
-            if self._custom_client:
-                res = await _call(self._custom_client)
-            else:
-                async with httpx.AsyncClient(timeout=25.0) as cli:
-                    res = await _call(cli)
-        except Exception as e:
-            raise RuntimeError(f"Gemini API evaluation request failed: {e}") from e
-
-        if res.status_code != 200:
-            raise RuntimeError(f"Gemini API returned HTTP {res.status_code}: {res.text}")
-
-        try:
-            data = res.json()
-            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            if text.startswith("```json"):
-                text = text[7:]
-            if text.endswith("```"):
-                text = text[:-3]
-            parsed = json.loads(text.strip())
-        except Exception as e:
-            raise RuntimeError(f"Failed to parse Gemini evaluation JSON: {e}") from e
-
-        if not isinstance(parsed, dict):
-            raise RuntimeError(f"Expected JSON object from Gemini evaluation, got {type(parsed)}")
-
-        # Validate that Gemini returned all required fields without substituting fabricated defaults
-        required_fields = ["score", "correctness", "relevance", "completeness", "modelAnswer"]
-        missing_fields = [f for f in required_fields if f not in parsed or parsed[f] is None]
-        if missing_fields:
-            raise RuntimeError(f"Incomplete Gemini evaluation response: missing required fields: {', '.join(missing_fields)}")
-
-        model_answer = str(parsed["modelAnswer"]).strip()
-        if not model_answer:
-            raise RuntimeError("Incomplete Gemini evaluation response: 'modelAnswer' is empty.")
-
-        missing = parsed.get("missingConcepts", parsed.get("missedConcepts", []))
-        if not isinstance(missing, list):
-            missing = [str(missing)] if missing else []
-
-        improvements = parsed.get("improvements", parsed.get("improvementSuggestions", []))
-        if not isinstance(improvements, list):
-            improvements = [str(improvements)] if improvements else []
-
-        strengths = parsed.get("strengths", [])
-        if not isinstance(strengths, list):
-            strengths = [str(strengths)] if strengths else []
-
-        weaknesses = parsed.get("weaknesses", [])
-        if not isinstance(weaknesses, list):
-            weaknesses = [str(weaknesses)] if weaknesses else []
-
-        matched_concepts = parsed.get("matchedConcepts", [])
-        if not isinstance(matched_concepts, list):
-            matched_concepts = [str(matched_concepts)] if matched_concepts else []
-
-        explanation = str(parsed.get("explanation", "")).strip()
-
-        try:
-            return EvaluationResponse.model_validate({
-                "score": parsed["score"],
-                "correctness": parsed["correctness"],
-                "relevance": parsed["relevance"],
-                "completeness": parsed["completeness"],
+        return EvaluationResponse.model_validate(
+            {
+                "score": composite,
+                "correctness": adj_correctness,
+                "relevance": relevance,
+                "completeness": adj_completeness,
+                "clarity": clarity,
+                "practicalUnderstanding": practical,
                 "strengths": strengths,
                 "weaknesses": weaknesses,
-                "missingConcepts": missing,
-                "missedConcepts": missing,
-                "matchedConcepts": matched_concepts,
+                "missingConcepts": missed,
+                "missedConcepts": missed,
+                "matchedConcepts": matched,
+                "incorrectConcepts": [],
                 "improvements": improvements,
                 "improvementSuggestions": improvements,
                 "modelAnswer": model_answer,
+                "whySuggestedAnswerIsBetter": why_better,
                 "explanation": explanation,
-                "provider": "gemini"
-            })
+                "rubricWeights": RUBRIC_WEIGHTS,
+                "provider": "mock",
+            }
+        )
+
+    async def evaluate_batch(
+        self,
+        items: List[Dict[str, Any]],
+        technology: str,
+        difficulty: str = "Intermediate",
+    ) -> Tuple[List[EvaluationResponse], int]:
+        results = []
+        for item in items:
+            results.append(
+                await self.evaluate_answer(
+                    question=item["question"],
+                    expected_concepts=item.get("expectedConcepts") or [],
+                    student_answer=item.get("studentAnswer", ""),
+                    technology=technology,
+                    difficulty=item.get("difficulty") or difficulty,
+                )
+            )
+        return results, 0
+
+
+def _build_question_prompts(
+    technology: str,
+    difficulty: str,
+    interview_type: str,
+    number_of_questions: int,
+    weak_topics: Optional[List[str]] = None,
+    avoid_questions: Optional[List[str]] = None,
+) -> tuple[str, str]:
+    topic_guidance = _topic_guidance_for(technology)
+    weak_clause = ""
+    if weak_topics:
+        cleaned_weak = [w.strip() for w in weak_topics if w and w.strip()]
+        if cleaned_weak:
+            weak_clause = f"\n- Prioritize these candidate weak topics where appropriate: {', '.join(cleaned_weak[:5])}."
+
+    avoid_clause = ""
+    if avoid_questions:
+        cleaned_avoid = [q.strip() for q in avoid_questions if q and q.strip()]
+        if cleaned_avoid:
+            avoid_bullets = "\n  * ".join(cleaned_avoid[:10])
+            avoid_clause = f"\n- Do NOT repeat or paraphrase any of these already-asked questions:\n  * {avoid_bullets}"
+
+    system_prompt = (
+        "You are a Principal Software Engineer conducting structured technical and behavioral interviews. "
+        "Respond with valid JSON ONLY containing a top-level 'questions' array. "
+        "Every questionText MUST be a complete, unambiguous interview question strictly relevant to the requested technology and round."
+    )
+
+    user_prompt = f"""Generate exactly {number_of_questions} unique {difficulty}-level interview questions for {technology} in a {interview_type} interview round.
+
+Difficulty calibration:
+- Beginner: foundational definitions, core syntax/semantics, basic usage with simple examples.
+- Intermediate: internal mechanisms, real-world debugging, memory/performance trade-offs, design decisions.
+- Advanced: runtime/engine internals, concurrency, scalability, failure modes, distributed systems architecture.
+
+Interview type rules:
+- Technical: stay strictly within {technology}. Do NOT generate questions about unrelated languages or frameworks.
+- HR: focus on behavioral, teamwork, ownership, and conflict scenarios (STAR method) tailored to a {technology} developer.
+- Mixed: provide a balanced blend of {technology} technical questions and behavioral HR questions.
+
+Topic variety & quality rules:
+- {topic_guidance}
+- Vary question styles (conceptual explanation, debugging/scenario, trade-off comparison, design/optimization).
+- Return exactly {number_of_questions} distinct items; never repeat or paraphrase the same question.{weak_clause}{avoid_clause}
+- sampleIdealAnswer must directly answer the question at the {difficulty} level using clear language and a practical example where helpful, without inventing unsupported claims.
+
+Return ONLY a JSON object with this exact structure:
+{{
+  "questions": [
+    {{
+      "questionId": "q-1",
+      "questionText": "Complete, specific interview question.",
+      "topic": "Concise subtopic name",
+      "difficulty": "{difficulty}",
+      "expectedConcepts": ["concept1", "concept2", "concept3", "concept4"],
+      "sampleIdealAnswer": "Clear benchmark model answer matching the selected difficulty."
+    }}
+  ]
+}}"""
+
+    return system_prompt, user_prompt
+
+
+def _validate_question_items(
+    raw_list: List[Any],
+    technology: str,
+    difficulty: str,
+    limit: int,
+    existing_texts: Optional[List[str]] = None,
+) -> List[QuestionItem]:
+    items: List[QuestionItem] = []
+    seen_texts: List[str] = list(existing_texts or [])
+    seen_ids = set()
+
+    for idx, q in enumerate(raw_list):
+        if not isinstance(q, dict):
+            continue
+        question_text = str(q.get("questionText") or "").strip()
+        if len(question_text) < 15 or " " not in question_text:
+            continue
+
+        if is_similar_question(question_text, seen_texts):
+            continue
+        seen_texts.append(question_text)
+
+        raw_id = str(q.get("questionId") or "").strip()
+        if not raw_id or raw_id in seen_ids:
+            raw_id = f"q-{technology.lower()[:3]}-{idx + 1}-{uuid.uuid4().hex[:6]}"
+        seen_ids.add(raw_id)
+
+        topic = str(q.get("topic") or technology).strip()
+        q_difficulty = str(q.get("difficulty") or difficulty).strip()
+        expected_concepts = ensure_str_list(q.get("expectedConcepts"))
+        sample_answer = q.get("sampleIdealAnswer")
+        sample_answer_str = str(sample_answer).strip() if sample_answer and str(sample_answer).strip() else None
+
+        items.append(
+            QuestionItem.model_validate(
+                {
+                    "questionId": raw_id,
+                    "questionText": question_text,
+                    "topic": topic,
+                    "difficulty": q_difficulty,
+                    "expectedConcepts": expected_concepts,
+                    "sampleIdealAnswer": sample_answer_str,
+                }
+            )
+        )
+        if len(items) >= limit:
+            break
+
+    return items
+
+
+def _build_evaluation_prompts(
+    question: str,
+    expected_concepts: List[str],
+    student_answer: str,
+    technology: str,
+    difficulty: str,
+) -> tuple[str, str]:
+    system_prompt = (
+        "You are a Principal Software Engineer grading a candidate's interview response objectively. "
+        "Always respond with a single valid JSON object. Never fabricate scores or technical facts. "
+        "Do NOT reward answer length unless it adds genuine accuracy; do NOT penalize concise, technically accurate answers."
+    )
+    candidate_text = student_answer.strip()
+    user_prompt = f"""Evaluate this {technology} ({difficulty}) interview response using our 5-pillar rubric:
+- Technical correctness (40%): factual accuracy, sound conceptual explanation, absence of misconceptions.
+- Relevance (20%): directly answers the asked question within {technology}. Off-topic answers MUST score <= 20.
+- Completeness (20%): covers the key expected concepts without major omissions.
+- Clarity (10%): understandable, logically organized explanation.
+- Practical understanding (10%): demonstrates applied reasoning or includes a useful example where appropriate.
+
+Question: {question}
+Expected Concepts: {expected_concepts}
+Candidate Answer: {candidate_text}
+
+Feedback requirements:
+- Be specific to what the candidate actually wrote. Never output generic filler such as "Good answer" or "Improve your knowledge".
+- List factual mistakes in "incorrectConcepts" (empty list if none).
+- Ensure "matchedConcepts" and "missingConcepts" are mutually exclusive.
+- Write "modelAnswer" as a clear, accurate {difficulty}-level answer with a practical example where useful, avoiding unnecessary complexity.
+- Write "whySuggestedAnswerIsBetter" as 1-2 concrete sentences explaining what the model answer adds over the candidate's response.
+
+Return ONLY a JSON object with these exact keys:
+{{
+  "correctness": <integer 0-100>,
+  "relevance": <integer 0-100>,
+  "completeness": <integer 0-100>,
+  "clarity": <integer 0-100>,
+  "practicalUnderstanding": <integer 0-100>,
+  "score": <integer 0-100>,
+  "strengths": ["specific strength referencing the candidate's explanation"],
+  "weaknesses": ["specific omission or technical gap"],
+  "matchedConcepts": ["expected concepts accurately demonstrated"],
+  "missingConcepts": ["expected concepts omitted or explained inaccurately"],
+  "incorrectConcepts": ["factual errors or misconceptions in the answer, if any"],
+  "improvements": ["concrete, actionable step to strengthen the answer"],
+  "modelAnswer": "Clear, accurate benchmark answer tailored to the question and difficulty.",
+  "whySuggestedAnswerIsBetter": "Concise explanation of why the suggested answer improves on the candidate's response.",
+  "explanation": "Concise scoring rationale summarizing correctness, relevance, completeness, clarity, and practical depth."
+}}"""
+
+    return system_prompt, user_prompt
+
+
+def _parse_and_validate_evaluation(
+    parsed: Any,
+    expected_concepts: List[str],
+    provider_name: str,
+) -> EvaluationResponse:
+    if not isinstance(parsed, dict):
+        raise AIProviderError(
+            f"Expected JSON object from {provider_name} evaluation, got {type(parsed).__name__}"
+        )
+
+    required_fields = ["correctness", "relevance", "completeness", "modelAnswer"]
+    missing_fields = [f for f in required_fields if f not in parsed or parsed[f] is None]
+    if missing_fields:
+        raise AIProviderError(
+            f"Incomplete {provider_name} evaluation response: missing required fields: {', '.join(missing_fields)}"
+        )
+
+    model_answer = str(parsed["modelAnswer"]).strip()
+    if not model_answer:
+        raise AIProviderError(f"Incomplete {provider_name} evaluation response: 'modelAnswer' is empty.")
+
+    # Validate core numeric scores strictly (raises ValidationError -> AIProviderError on invalid type/range)
+    correctness_raw = parsed["correctness"]
+    relevance_raw = parsed["relevance"]
+    completeness_raw = parsed["completeness"]
+
+    has_five_pillars = (
+        parsed.get("clarity") is not None and parsed.get("practicalUnderstanding") is not None
+    )
+
+    # First run Pydantic numeric validator logic by validating or checking range
+    probe = EvaluationResponse.model_validate(
+        {
+            "score": parsed.get("score", 0) if parsed.get("score") is not None else 0,
+            "correctness": correctness_raw,
+            "relevance": relevance_raw,
+            "completeness": completeness_raw,
+            "clarity": parsed.get("clarity", 0) if parsed.get("clarity") is not None else 0,
+            "practicalUnderstanding": (
+                parsed.get("practicalUnderstanding", 0)
+                if parsed.get("practicalUnderstanding") is not None
+                else 0
+            ),
+            "modelAnswer": model_answer,
+            "provider": provider_name,
+        }
+    )
+
+    if has_five_pillars:
+        composite, adj_correctness, adj_completeness = compute_weighted_score(
+            correctness=probe.correctness,
+            relevance=probe.relevance,
+            completeness=probe.completeness,
+            clarity=probe.clarity,
+            practical_understanding=probe.practicalUnderstanding,
+        )
+        clarity_val = probe.clarity
+        practical_val = probe.practicalUnderstanding
+    else:
+        # Backward-compatible handling when upstream/mock omits clarity & practicalUnderstanding
+        inferred = clamp_score(
+            parsed.get("score")
+            if parsed.get("score") is not None
+            else (probe.correctness + probe.relevance + probe.completeness) / 3
+        )
+        clarity_val = clamp_score(parsed.get("clarity"), default=inferred)
+        practical_val = clamp_score(parsed.get("practicalUnderstanding"), default=inferred)
+        if parsed.get("score") is not None:
+            composite = probe.score
+            adj_correctness = probe.correctness
+            adj_completeness = probe.completeness
+            if probe.relevance <= 20:
+                composite = min(composite, 25)
+                adj_correctness = min(adj_correctness, 25)
+                adj_completeness = min(adj_completeness, 25)
+        else:
+            composite, adj_correctness, adj_completeness = compute_weighted_score(
+                correctness=probe.correctness,
+                relevance=probe.relevance,
+                completeness=probe.completeness,
+                clarity=clarity_val,
+                practical_understanding=practical_val,
+            )
+
+    matched_concepts, missing_concepts = reconcile_concepts(
+        expected_concepts=expected_concepts,
+        matched_raw=parsed.get("matchedConcepts"),
+        missing_raw=parsed.get("missingConcepts", parsed.get("missedConcepts")),
+    )
+    incorrect_concepts = ensure_str_list(parsed.get("incorrectConcepts"))
+    strengths = ensure_str_list(parsed.get("strengths"))
+    weaknesses = ensure_str_list(parsed.get("weaknesses"))
+    improvements = ensure_str_list(parsed.get("improvements", parsed.get("improvementSuggestions")))
+
+    # Surface factual misconceptions in weaknesses if not already stated
+    for mistake in incorrect_concepts:
+        if not any(mistake.lower() in w.lower() for w in weaknesses):
+            weaknesses.append(f"Incorrect concept: {mistake}")
+
+    if not improvements and missing_concepts:
+        improvements.append(f"Incorporate missing key concepts: {', '.join(missing_concepts[:3])}.")
+
+    why_better = str(parsed.get("whySuggestedAnswerIsBetter") or "").strip()
+    if not why_better:
+        if missing_concepts:
+            why_better = (
+                f"The suggested answer explicitly addresses omitted concepts ({', '.join(missing_concepts[:3])}) "
+                "and organizes the technical explanation clearly."
+            )
+        else:
+            why_better = (
+                "The suggested answer provides a concise, structured benchmark response "
+                "grounded in core technical mechanisms."
+            )
+
+    raw_explanation = str(parsed.get("explanation") or "").strip()
+    explanation = raw_explanation or (
+        f"Score {composite}/100 under the 5-pillar rubric "
+        f"(Correctness {adj_correctness}%, Relevance {probe.relevance}%, "
+        f"Completeness {adj_completeness}%, Clarity {clarity_val}%, Practical {practical_val}%)."
+    )
+
+    try:
+        return EvaluationResponse.model_validate(
+            {
+                "score": composite,
+                "correctness": adj_correctness,
+                "relevance": probe.relevance,
+                "completeness": adj_completeness,
+                "clarity": clarity_val,
+                "practicalUnderstanding": practical_val,
+                "strengths": strengths,
+                "weaknesses": weaknesses,
+                "missingConcepts": missing_concepts,
+                "missedConcepts": missing_concepts,
+                "matchedConcepts": matched_concepts,
+                "incorrectConcepts": incorrect_concepts,
+                "improvements": improvements,
+                "improvementSuggestions": improvements,
+                "modelAnswer": model_answer,
+                "whySuggestedAnswerIsBetter": why_better,
+                "explanation": explanation,
+                "rubricWeights": RUBRIC_WEIGHTS,
+                "provider": provider_name,
+            }
+        )
+    except Exception as e:
+        raise AIProviderError(f"{provider_name} evaluation validation failed: {e}") from e
+
+
+_SECRET_PATTERNS = (
+    re.compile(r"gsk_[A-Za-z0-9_-]{8,}"),
+    re.compile(r"AIza[A-Za-z0-9_-]{8,}"),
+    re.compile(r"(?i)Bearer\s+[A-Za-z0-9._-]{8,}"),
+)
+
+
+def _sanitize_error_text(
+    text: Optional[str],
+    secrets_to_mask: Optional[List[Optional[str]]] = None,
+) -> str:
+    if not text:
+        return ""
+    cleaned = str(text)
+    if secrets_to_mask:
+        for secret in secrets_to_mask:
+            if secret and secret.strip():
+                cleaned = cleaned.replace(secret.strip(), "[REDACTED]")
+    for pattern in _SECRET_PATTERNS:
+        cleaned = pattern.sub("[REDACTED]", cleaned)
+    return cleaned.strip()
+
+
+def _parse_duration_seconds(raw: Optional[str]) -> Optional[float]:
+    if not raw:
+        return None
+    val = str(raw).strip().lower()
+    if not val:
+        return None
+    try:
+        parsed = float(val)
+        return parsed if parsed >= 0 else None
+    except ValueError:
+        pass
+
+    total = 0.0
+    matched = False
+    for amount, unit in re.findall(r"(\d+(?:\.\d+)?)(ms|s|m|h)", val):
+        matched = True
+        num = float(amount)
+        if unit == "ms":
+            total += num / 1000.0
+        elif unit == "s":
+            total += num
+        elif unit == "m":
+            total += num * 60.0
+        elif unit == "h":
+            total += num * 3600.0
+    return total if matched else None
+
+
+def _extract_rate_limit_details(
+    res: httpx.Response,
+    secrets_to_mask: Optional[List[Optional[str]]] = None,
+) -> Dict[str, Any]:
+    retry_after_header = _parse_duration_seconds(res.headers.get("Retry-After"))
+    reset_tokens = _parse_duration_seconds(res.headers.get("x-ratelimit-reset-tokens"))
+    reset_requests = _parse_duration_seconds(res.headers.get("x-ratelimit-reset-requests"))
+    remaining_tokens = res.headers.get("x-ratelimit-remaining-tokens")
+    remaining_requests = res.headers.get("x-ratelimit-remaining-requests")
+    limit_tokens = res.headers.get("x-ratelimit-limit-tokens")
+    limit_requests = res.headers.get("x-ratelimit-limit-requests")
+
+    suggested_wait = retry_after_header
+    if suggested_wait is None:
+        candidates = [x for x in (reset_tokens, reset_requests) if x is not None and x > 0]
+        if candidates:
+            suggested_wait = max(candidates)
+
+    error_code = None
+    error_type = None
+    raw_message = ""
+    try:
+        body = res.json()
+        if isinstance(body, dict) and isinstance(body.get("error"), dict):
+            err_obj = body["error"]
+            error_code = err_obj.get("code")
+            error_type = err_obj.get("type")
+            raw_message = err_obj.get("message") or ""
+        elif isinstance(body, dict) and body.get("detail"):
+            raw_message = str(body.get("detail"))
+    except Exception:
+        try:
+            raw_message = res.text or ""
+        except Exception:
+            raw_message = ""
+
+    sanitized_msg = _sanitize_error_text(raw_message, secrets_to_mask)
+    if suggested_wait is None and sanitized_msg:
+        match = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*(ms|s|m|h)", sanitized_msg, re.IGNORECASE)
+        if match:
+            suggested_wait = _parse_duration_seconds(f"{match.group(1)}{match.group(2)}")
+
+    lower_msg = sanitized_msg.lower()
+    lower_type = (error_type or "").strip().lower()
+    if (
+        "per day" in lower_msg
+        or "tpd" in lower_msg
+        or "rpd" in lower_msg
+        or (suggested_wait is not None and suggested_wait >= 120.0)
+    ):
+        limit_scope = "daily_quota"
+    elif "tpm" in lower_msg or "tokens per minute" in lower_msg or lower_type == "tokens" or str(remaining_tokens) == "0":
+        limit_scope = "tpm"
+    elif "rpm" in lower_msg or "requests per minute" in lower_msg or lower_type == "requests" or str(remaining_requests) == "0":
+        limit_scope = "rpm"
+    else:
+        limit_scope = "rate_limit"
+
+    return {
+        "retry_after_header": retry_after_header,
+        "suggested_wait": suggested_wait,
+        "error_code": _sanitize_error_text(error_code, secrets_to_mask) if error_code else None,
+        "error_type": _sanitize_error_text(error_type, secrets_to_mask) if error_type else None,
+        "limit_scope": limit_scope,
+        "limit_tokens": limit_tokens,
+        "remaining_tokens": remaining_tokens,
+        "limit_requests": limit_requests,
+        "remaining_requests": remaining_requests,
+        "sanitized_message": sanitized_msg[:300] if sanitized_msg else "",
+    }
+
+
+def _format_wait_phrase(wait_seconds: float) -> str:
+    ceil_sec = max(1, int(math.ceil(wait_seconds)))
+    if ceil_sec >= 120:
+        mins = max(1, int(math.ceil(ceil_sec / 60)))
+        return f"about {mins} minute(s)"
+    return f"about {ceil_sec} seconds"
+
+
+def _format_rate_limit_user_message(
+    provider_label: str,
+    wait_seconds: Optional[float],
+    limit_scope: str = "rate_limit",
+) -> str:
+    wait_phrase = _format_wait_phrase(wait_seconds) if (wait_seconds is not None and wait_seconds >= 1.0) else None
+    if limit_scope == "daily_quota":
+        if wait_phrase:
+            return (
+                f"{provider_label} daily API quota reached. "
+                f"Please wait for the quota reset ({wait_phrase}) before retrying."
+            )
+        return f"{provider_label} daily API quota reached. Please wait for the quota reset before retrying."
+    if limit_scope == "tpm":
+        if wait_phrase:
+            return (
+                f"{provider_label} token-per-minute (TPM) limit exceeded. "
+                f"Please wait {wait_phrase} and click Retry."
+            )
+        return f"{provider_label} token-per-minute (TPM) limit exceeded. Please wait a moment and click Retry."
+    if limit_scope == "rpm":
+        if wait_phrase:
+            return (
+                f"{provider_label} requests-per-minute (RPM) limit exceeded. "
+                f"Please wait {wait_phrase} and click Retry."
+            )
+        return f"{provider_label} requests-per-minute (RPM) limit exceeded. Please wait a moment and click Retry."
+    if wait_phrase:
+        return f"{provider_label} AI rate limit exceeded. Please wait {wait_phrase} and try again."
+    return f"{provider_label} AI rate limit exceeded. Please wait a moment and try again."
+
+
+_MAX_CONCURRENT_UPSTREAM_CALLS = 4
+_LOOP_SEMAPHORES: "WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = WeakKeyDictionary()
+
+
+def _get_upstream_semaphore() -> Optional[asyncio.Semaphore]:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    sem = _LOOP_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(_MAX_CONCURRENT_UPSTREAM_CALLS)
+        _LOOP_SEMAPHORES[loop] = sem
+    return sem
+
+
+class _RetryableHttpMixin:
+    async def _post_with_retry(
+        self,
+        url: str,
+        headers: Dict[str, str],
+        payload: Dict[str, Any],
+        provider_label: str,
+        timeout: float,
+        max_retries: int,
+        retry_delay: float,
+        custom_client: Optional[httpx.AsyncClient] = None,
+        rate_limit_base_delay: Optional[float] = None,
+        max_rate_limit_wait: float = 8.0,
+        max_total_rate_limit_wait: float = 12.0,
+        secrets_to_mask: Optional[List[Optional[str]]] = None,
+    ) -> httpx.Response:
+        bounded_retries = min(max(0, int(max_retries)), 4)
+        base_429_delay = (
+            float(rate_limit_base_delay)
+            if rate_limit_base_delay is not None
+            else (0.0 if custom_client is not None else 1.5)
+        )
+        attempt = 0
+        total_rate_wait = 0.0
+        last_exc: Optional[Exception] = None
+        semaphore = None if custom_client is not None else _get_upstream_semaphore()
+
+        while attempt <= bounded_retries:
+            try:
+                if custom_client is not None:
+                    res = await custom_client.post(url, headers=headers, json=payload)
+                elif semaphore is not None:
+                    async with semaphore:
+                        async with httpx.AsyncClient(timeout=timeout) as cli:
+                            res = await cli.post(url, headers=headers, json=payload)
+                else:
+                    async with httpx.AsyncClient(timeout=timeout) as cli:
+                        res = await cli.post(url, headers=headers, json=payload)
+            except httpx.TimeoutException as e:
+                last_exc = e
+                logger.warning("%s API request timed out (attempt %d/%d)", provider_label, attempt + 1, bounded_retries + 1)
+                if attempt < bounded_retries:
+                    if retry_delay > 0:
+                        await asyncio.sleep(retry_delay * (attempt + 1))
+                    attempt += 1
+                    continue
+                raise AIProviderTimeoutError(f"{provider_label} API request timed out. Please try again.") from e
+            except httpx.RequestError as e:
+                last_exc = e
+                logger.warning(
+                    "%s API network error (%s) on attempt %d/%d",
+                    provider_label,
+                    e.__class__.__name__,
+                    attempt + 1,
+                    bounded_retries + 1,
+                )
+                if attempt < bounded_retries:
+                    if retry_delay > 0:
+                        await asyncio.sleep(retry_delay * (attempt + 1))
+                    attempt += 1
+                    continue
+                raise AIProviderError(
+                    f"Unable to reach {provider_label} API service: {e.__class__.__name__}"
+                ) from e
+
+            # Never retry authentication or authorization errors (401/403)
+            if res.status_code == 401:
+                raise AIProviderAuthError(
+                    f"Invalid {provider_label.upper()}_API_KEY: {provider_label} API returned HTTP 401 (authentication failed). Please check ai-service/.env."
+                )
+            if res.status_code == 403:
+                raise AIProviderAuthError(
+                    f"{provider_label} API returned HTTP 403 (access forbidden): verify API key permissions and account access in ai-service/.env."
+                )
+
+            if res.status_code == 429:
+                info = _extract_rate_limit_details(res, secrets_to_mask=secrets_to_mask)
+                retry_after_header = info["retry_after_header"]
+                suggested_wait = info["suggested_wait"]
+                error_code = info["error_code"]
+                error_type = info["error_type"]
+                limit_scope = info["limit_scope"]
+                sanitized_msg = info["sanitized_message"]
+
+                logger.warning(
+                    "%s API rate limited (HTTP 429, attempt %d/%d, scope=%s, type=%s, code=%s, wait=%s, rem_tok=%s/%s, rem_req=%s/%s): %s",
+                    provider_label,
+                    attempt + 1,
+                    bounded_retries + 1,
+                    limit_scope,
+                    error_type or "unknown",
+                    error_code or "rate_limit_exceeded",
+                    f"{suggested_wait:.2f}s" if suggested_wait is not None else "unspecified",
+                    info["remaining_tokens"] or "?",
+                    info["limit_tokens"] or "?",
+                    info["remaining_requests"] or "?",
+                    info["limit_requests"] or "?",
+                    sanitized_msg or "No upstream error detail",
+                )
+
+                # Never sleep-retry daily/extended quota exhaustion; fail immediately with clear reset message
+                if attempt < bounded_retries and limit_scope != "daily_quota":
+                    sleep_seconds: Optional[float] = None
+                    if retry_after_header is not None and retry_after_header > 0:
+                        if (
+                            retry_after_header <= max_rate_limit_wait
+                            and (total_rate_wait + retry_after_header) <= max_total_rate_limit_wait
+                        ):
+                            sleep_seconds = retry_after_header
+                    else:
+                        exp_delay = min(max_rate_limit_wait, base_429_delay * (2 ** attempt))
+                        candidate = exp_delay
+                        if suggested_wait is not None and 0 < suggested_wait <= max_rate_limit_wait:
+                            candidate = max(exp_delay, suggested_wait)
+                        if (total_rate_wait + candidate) <= max_total_rate_limit_wait:
+                            sleep_seconds = candidate
+
+                    if sleep_seconds is not None:
+                        if sleep_seconds > 0:
+                            await asyncio.sleep(sleep_seconds)
+                            total_rate_wait += sleep_seconds
+                        attempt += 1
+                        continue
+
+                raise AIProviderRateLimitError(
+                    _format_rate_limit_user_message(provider_label, suggested_wait, limit_scope=limit_scope),
+                    retry_after=suggested_wait,
+                    error_code=error_code,
+                    status_code=429,
+                    limit_scope=limit_scope,
+                )
+
+            if res.status_code in (500, 502, 503, 504) and attempt < bounded_retries:
+                logger.warning(
+                    "%s API returned transient HTTP %d (attempt %d/%d)",
+                    provider_label,
+                    res.status_code,
+                    attempt + 1,
+                    bounded_retries + 1,
+                )
+                if retry_delay > 0:
+                    await asyncio.sleep(retry_delay * (attempt + 1))
+                attempt += 1
+                continue
+
+            return res
+
+        raise AIProviderError(f"{provider_label} API request failed: {last_exc}")
+
+
+class GeminiAIProvider(BaseAIProvider, _RetryableHttpMixin):
+    """
+    Live Google Gemini LLM API provider with structured JSON validation,
+    typed error handling, and transient retry support.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model_name: str = "gemini-1.5-flash",
+        timeout: float = 25.0,
+        max_retries: int = 1,
+        client: Optional[httpx.AsyncClient] = None,
+    ):
+        if not is_valid_api_key(api_key):
+            raise AIProviderConfigurationError(
+                "GEMINI_API_KEY is missing in your ai-service/.env file."
+            )
+        self.api_key = api_key.strip()
+        self.model_name = (model_name or "gemini-1.5-flash").strip()
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self._custom_client = client
+
+    async def _generate_json(self, system_prompt: str, user_prompt: str, temperature: float) -> Any:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_name}:generateContent?key={self.api_key}"
+        payload = {
+            "contents": [{"parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}]}],
+            "generationConfig": {
+                "temperature": temperature,
+                "responseMimeType": "application/json",
+            },
+        }
+        res = await self._post_with_retry(
+            url=url,
+            headers={"Content-Type": "application/json"},
+            payload=payload,
+            provider_label="Gemini",
+            timeout=self.timeout,
+            max_retries=self.max_retries,
+            retry_delay=0.0 if self._custom_client is not None else 0.4,
+            custom_client=self._custom_client,
+        )
+
+        if res.status_code != 200:
+            raise AIProviderError(f"Gemini API returned HTTP {res.status_code}: {res.text}")
+
+        try:
+            data = res.json()
+            text = data["candidates"][0]["content"]["parts"][0]["text"]
+            return extract_json_payload(text)
         except Exception as e:
-            raise RuntimeError(f"Gemini evaluation validation failed: {e}") from e
+            raise AIProviderError(f"Failed to parse Gemini response as JSON: {e}") from e
+
+    async def generate_questions(
+        self,
+        technology: str,
+        difficulty: str,
+        interview_type: str,
+        number_of_questions: int,
+        weak_topics: Optional[List[str]] = None,
+        avoid_questions: Optional[List[str]] = None,
+    ) -> List[QuestionItem]:
+        system_prompt, user_prompt = _build_question_prompts(
+            technology=technology,
+            difficulty=difficulty,
+            interview_type=interview_type,
+            number_of_questions=number_of_questions,
+            weak_topics=weak_topics,
+            avoid_questions=avoid_questions,
+        )
+        parsed = await self._generate_json(system_prompt, user_prompt, temperature=0.35)
+
+        if isinstance(parsed, dict) and isinstance(parsed.get("questions"), list):
+            raw_list = parsed["questions"]
+        elif isinstance(parsed, list):
+            raw_list = parsed
+        else:
+            raise AIProviderError(f"Expected array of questions from Gemini, got {type(parsed).__name__}")
+
+        items = _validate_question_items(
+            raw_list=raw_list,
+            technology=technology,
+            difficulty=difficulty,
+            limit=number_of_questions,
+            existing_texts=avoid_questions,
+        )
+        if not items:
+            raise AIProviderError("Gemini generated zero valid complete interview questions.")
+        return items
+
+    async def evaluate_answer(
+        self,
+        question: str,
+        expected_concepts: List[str],
+        student_answer: str,
+        technology: str,
+        difficulty: str = "Intermediate",
+    ) -> EvaluationResponse:
+        if is_empty_answer(student_answer):
+            return EvaluationResponse.model_validate(
+                build_empty_evaluation_payload(
+                    question=question,
+                    expected_concepts=expected_concepts,
+                    technology=technology,
+                    provider_name="gemini",
+                )
+            )
+
+        system_prompt, user_prompt = _build_evaluation_prompts(
+            question=question,
+            expected_concepts=expected_concepts,
+            student_answer=student_answer,
+            technology=technology,
+            difficulty=difficulty,
+        )
+        parsed = await self._generate_json(system_prompt, user_prompt, temperature=0.2)
+        return _parse_and_validate_evaluation(parsed, expected_concepts, provider_name="gemini")
 
 
-def _strip_markdown_fences(raw_text: str) -> str:
-    text = raw_text.strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    return text
-
-
-def _ensure_str_list(value: Any) -> List[str]:
-    if value is None:
-        return []
-    if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
-    text = str(value).strip()
-    return [text] if text else []
-
-
-class GroqAIProvider(BaseAIProvider):
+class GroqAIProvider(BaseAIProvider, _RetryableHttpMixin):
     """
     Live Groq Cloud LLM API provider (OpenAI-compatible Chat Completions endpoint).
     Uses official Groq endpoint https://api.groq.com/openai/v1/chat/completions.
@@ -611,7 +1436,11 @@ class GroqAIProvider(BaseAIProvider):
         api_key: Optional[str],
         model_name: str = DEFAULT_MODEL,
         base_url: str = DEFAULT_BASE_URL,
-        timeout: float = 35.0,
+        timeout: float = 25.0,
+        max_retries: int = 2,
+        rate_limit_base_delay: Optional[float] = None,
+        max_rate_limit_wait: float = 8.0,
+        max_total_rate_limit_wait: float = 12.0,
         client: Optional[httpx.AsyncClient] = None,
     ):
         if not is_valid_api_key(api_key):
@@ -621,7 +1450,11 @@ class GroqAIProvider(BaseAIProvider):
         self.api_key = api_key.strip()
         self.model_name = (model_name or self.DEFAULT_MODEL).strip()
         self.base_url = (base_url or self.DEFAULT_BASE_URL).strip().rstrip("/")
-        self.timeout = timeout
+        self.timeout = min(float(timeout), 25.0)
+        self.max_retries = min(max(0, int(max_retries)), 4)
+        self.rate_limit_base_delay = rate_limit_base_delay
+        self.max_rate_limit_wait = max_rate_limit_wait
+        self.max_total_rate_limit_wait = max_total_rate_limit_wait
         self._custom_client = client
 
     async def _chat_completion_json(
@@ -630,6 +1463,7 @@ class GroqAIProvider(BaseAIProvider):
         user_prompt: str,
         temperature: float = 0.3,
         max_tokens: int = 2500,
+        max_retries_override: Optional[int] = None,
     ) -> Any:
         url = f"{self.base_url}/chat/completions"
         headers = {
@@ -647,36 +1481,28 @@ class GroqAIProvider(BaseAIProvider):
             "response_format": {"type": "json_object"},
         }
 
-        async def _call(cli: httpx.AsyncClient) -> httpx.Response:
-            return await cli.post(url, headers=headers, json=payload)
-
-        try:
-            if self._custom_client:
-                res = await _call(self._custom_client)
-            else:
-                async with httpx.AsyncClient(timeout=self.timeout) as cli:
-                    res = await _call(cli)
-        except httpx.TimeoutException as e:
-            raise AIProviderError("Groq API request timed out. Please try again.") from e
-        except httpx.RequestError as e:
-            raise AIProviderError(f"Unable to reach Groq API service: {e.__class__.__name__}") from e
-
-        if res.status_code in (401, 403):
-            raise AIProviderAuthError(
-                "Invalid GROQ_API_KEY: Groq API authentication failed. Please check ai-service/.env."
-            )
-
-        if res.status_code == 429:
-            raise AIProviderRateLimitError(
-                "Groq API rate limit exceeded. Please wait a moment and try again."
-            )
+        retries = self.max_retries if max_retries_override is None else max_retries_override
+        res = await self._post_with_retry(
+            url=url,
+            headers=headers,
+            payload=payload,
+            provider_label="Groq",
+            timeout=self.timeout,
+            max_retries=retries,
+            retry_delay=0.0 if self._custom_client is not None else 0.4,
+            custom_client=self._custom_client,
+            rate_limit_base_delay=self.rate_limit_base_delay,
+            max_rate_limit_wait=self.max_rate_limit_wait,
+            max_total_rate_limit_wait=self.max_total_rate_limit_wait,
+            secrets_to_mask=[self.api_key],
+        )
 
         if res.status_code != 200:
             err_msg = f"Groq API returned HTTP {res.status_code}"
             try:
                 err_body = res.json()
                 if isinstance(err_body, dict) and isinstance(err_body.get("error"), dict):
-                    msg = err_body["error"].get("message")
+                    msg = _sanitize_error_text(err_body["error"].get("message"), [self.api_key])
                     if msg:
                         err_msg = f"Groq API error ({res.status_code}): {msg}"
             except Exception:
@@ -686,51 +1512,30 @@ class GroqAIProvider(BaseAIProvider):
         try:
             body = res.json()
             content = body["choices"][0]["message"]["content"]
-            cleaned = _strip_markdown_fences(content)
-            return json.loads(cleaned)
+            return extract_json_payload(content)
         except Exception as e:
-            raise AIProviderError(f"Failed to parse Groq API response as JSON: {e}") from e
+            raise AIProviderError(f"Failed to parse Groq API response as JSON: {_sanitize_error_text(str(e), [self.api_key])}") from e
 
     async def generate_questions(
-        self, technology: str, difficulty: str, interview_type: str, number_of_questions: int
+        self,
+        technology: str,
+        difficulty: str,
+        interview_type: str,
+        number_of_questions: int,
+        weak_topics: Optional[List[str]] = None,
+        avoid_questions: Optional[List[str]] = None,
     ) -> List[QuestionItem]:
-        system_prompt = (
-            "You are a Principal Software Engineer conducting technical and behavioral interviews. "
-            "Always respond with valid JSON only, containing a top-level 'questions' array. "
-            "Every questionText MUST be a complete, clear, well-formed interview question (never just a topic title or single phrase)."
+        system_prompt, user_prompt = _build_question_prompts(
+            technology=technology,
+            difficulty=difficulty,
+            interview_type=interview_type,
+            number_of_questions=number_of_questions,
+            weak_topics=weak_topics,
+            avoid_questions=avoid_questions,
         )
-        user_prompt = f"""Generate exactly {number_of_questions} unique {difficulty}-level interview questions for {technology} in a {interview_type} interview round.
-
-Difficulty calibration:
-- Beginner: core definitions, fundamentals, basic syntax/usage with simple examples.
-- Intermediate: internal mechanisms, real-world debugging, memory/performance trade-offs, design patterns.
-- Advanced: deep runtime/engine internals, concurrency, scalability, failure modes, distributed architecture.
-
-Interview type rules:
-- Technical: focus strictly on {technology} concepts, internals, and problem-solving.
-- HR: focus on behavioral, teamwork, conflict resolution, and ownership scenarios (STAR method) relevant to a {technology} role.
-- Mixed: include a balanced mix of {technology} technical questions and behavioral HR questions.
-
-Return ONLY a JSON object with this exact structure:
-{{
-  "questions": [
-    {{
-      "questionId": "q-1",
-      "questionText": "Complete, specific interview question ending with a question mark or clear prompt.",
-      "topic": "Concise topic name",
-      "difficulty": "{difficulty}",
-      "expectedConcepts": ["concept1", "concept2", "concept3", "concept4"],
-      "sampleIdealAnswer": "Comprehensive benchmark ideal answer covering the expected concepts."
-    }}
-  ]
-}}
-
-Requirements:
-- Return exactly {number_of_questions} distinct items in 'questions'.
-- Do NOT repeat or paraphrase the same question twice.
-- Do NOT output bare topic names like 'Mutability' as questionText; write full questions."""
-
-        parsed = await self._chat_completion_json(system_prompt, user_prompt, temperature=0.4, max_tokens=3000)
+        parsed = await self._chat_completion_json(
+            system_prompt, user_prompt, temperature=0.4, max_tokens=3000
+        )
 
         if isinstance(parsed, dict) and isinstance(parsed.get("questions"), list):
             raw_list = parsed["questions"]
@@ -739,38 +1544,50 @@ Requirements:
         else:
             raise AIProviderError("Groq API did not return a 'questions' list.")
 
-        items: List[QuestionItem] = []
-        seen_questions = set()
-        for q in raw_list:
-            if not isinstance(q, dict):
-                continue
-            question_text = str(q.get("questionText") or "").strip()
-            if len(question_text) < 15 or " " not in question_text:
-                continue
+        items = _validate_question_items(
+            raw_list=raw_list,
+            technology=technology,
+            difficulty=difficulty,
+            limit=number_of_questions,
+            existing_texts=avoid_questions,
+        )
 
-            normalized_q = " ".join(question_text.lower().split())
-            if normalized_q in seen_questions:
-                continue
-            seen_questions.add(normalized_q)
-
-            topic = str(q.get("topic") or technology).strip()
-            q_difficulty = str(q.get("difficulty") or difficulty).strip()
-            expected_concepts = _ensure_str_list(q.get("expectedConcepts"))
-            sample_answer = q.get("sampleIdealAnswer")
-            sample_answer_str = str(sample_answer).strip() if sample_answer else None
-
-            items.append(
-                QuestionItem.model_validate({
-                    "questionId": str(q.get("questionId") or f"q-{uuid.uuid4().hex[:8]}"),
-                    "questionText": question_text,
-                    "topic": topic,
-                    "difficulty": q_difficulty,
-                    "expectedConcepts": expected_concepts,
-                    "sampleIdealAnswer": sample_answer_str,
-                })
+        # Single top-up attempt if deduplication or invalid items left fewer than requested
+        if 0 < len(items) < number_of_questions and self._custom_client is None:
+            remaining = number_of_questions - len(items)
+            already_asked = list(avoid_questions or []) + [it.questionText for it in items]
+            top_sys, top_usr = _build_question_prompts(
+                technology=technology,
+                difficulty=difficulty,
+                interview_type=interview_type,
+                number_of_questions=remaining,
+                weak_topics=weak_topics,
+                avoid_questions=already_asked,
             )
-            if len(items) >= number_of_questions:
-                break
+            try:
+                top_parsed = await self._chat_completion_json(
+                    top_sys,
+                    top_usr,
+                    temperature=0.45,
+                    max_tokens=2000,
+                    max_retries_override=0,
+                )
+                top_raw = (
+                    top_parsed.get("questions", [])
+                    if isinstance(top_parsed, dict)
+                    else (top_parsed if isinstance(top_parsed, list) else [])
+                )
+                items.extend(
+                    _validate_question_items(
+                        raw_list=top_raw,
+                        technology=technology,
+                        difficulty=difficulty,
+                        limit=remaining,
+                        existing_texts=already_asked,
+                    )
+                )
+            except Exception as exc:
+                logger.warning("Top-up question generation failed after initial batch: %s", exc)
 
         if not items:
             raise AIProviderError("Groq API generated zero valid complete interview questions.")
@@ -778,86 +1595,209 @@ Requirements:
         return items
 
     async def evaluate_answer(
-        self, question: str, expected_concepts: List[str], student_answer: str, technology: str
+        self,
+        question: str,
+        expected_concepts: List[str],
+        student_answer: str,
+        technology: str,
+        difficulty: str = "Intermediate",
     ) -> EvaluationResponse:
-        system_prompt = (
-            "You are a Principal Software Engineer objectively grading a candidate's interview answer. "
-            "Always respond with a single valid JSON object. Never fabricate scores; grade strictly on technical accuracy, relevance, and completeness."
-        )
-        candidate_text = student_answer.strip() if student_answer and student_answer.strip() else "[No response provided]"
-        user_prompt = f"""Evaluate this {technology} interview response.
-
-Question: {question}
-Expected Concepts / Criteria: {expected_concepts}
-Candidate Answer: {candidate_text}
-
-Scoring rules:
-- If the candidate answer is empty or '[No response provided]', score, correctness, relevance, and completeness MUST be 0, matchedConcepts MUST be [], and missingConcepts MUST list the missed expected concepts.
-- Otherwise, grade strictly from 0 to 100 based on technical accuracy, completeness, and depth.
-
-Return ONLY a JSON object with these exact keys:
-{{
-  "score": <integer 0-100>,
-  "correctness": <integer 0-100>,
-  "relevance": <integer 0-100>,
-  "completeness": <integer 0-100>,
-  "strengths": ["specific strength 1", "specific strength 2"],
-  "weaknesses": ["specific weakness or technical gap 1"],
-  "matchedConcepts": ["expected concepts accurately demonstrated"],
-  "missingConcepts": ["expected concepts omitted or explained inaccurately"],
-  "improvements": ["concrete suggestion to improve the answer"],
-  "modelAnswer": "A complete, accurate, well-structured benchmark answer to the question.",
-  "explanation": "Clear explanation of what was correct, what was wrong or missing, and why this score was awarded."
-}}"""
-
-        parsed = await self._chat_completion_json(system_prompt, user_prompt, temperature=0.2, max_tokens=2000)
-
-        if not isinstance(parsed, dict):
-            raise AIProviderError(f"Expected JSON object from Groq evaluation, got {type(parsed).__name__}")
-
-        required_fields = ["score", "correctness", "relevance", "completeness", "modelAnswer"]
-        missing_fields = [f for f in required_fields if f not in parsed or parsed[f] is None]
-        if missing_fields:
-            raise AIProviderError(
-                f"Incomplete Groq evaluation response: missing required fields: {', '.join(missing_fields)}"
+        if is_empty_answer(student_answer):
+            return EvaluationResponse.model_validate(
+                build_empty_evaluation_payload(
+                    question=question,
+                    expected_concepts=expected_concepts,
+                    technology=technology,
+                    provider_name="groq",
+                )
             )
 
-        model_answer = str(parsed["modelAnswer"]).strip()
-        if not model_answer:
-            raise AIProviderError("Incomplete Groq evaluation response: 'modelAnswer' is empty.")
+        system_prompt, user_prompt = _build_evaluation_prompts(
+            question=question,
+            expected_concepts=expected_concepts,
+            student_answer=student_answer,
+            technology=technology,
+            difficulty=difficulty,
+        )
+        parsed = await self._chat_completion_json(
+            system_prompt, user_prompt, temperature=0.2, max_tokens=1400
+        )
+        return _parse_and_validate_evaluation(parsed, expected_concepts, provider_name="groq")
 
-        missing = _ensure_str_list(parsed.get("missingConcepts", parsed.get("missedConcepts")))
-        improvements = _ensure_str_list(parsed.get("improvements", parsed.get("improvementSuggestions")))
-        strengths = _ensure_str_list(parsed.get("strengths"))
-        weaknesses = _ensure_str_list(parsed.get("weaknesses"))
-        matched_concepts = _ensure_str_list(parsed.get("matchedConcepts"))
-        explanation = str(parsed.get("explanation") or "").strip()
+    async def evaluate_batch(
+        self,
+        items: List[Dict[str, Any]],
+        technology: str,
+        difficulty: str = "Intermediate",
+    ) -> Tuple[List[EvaluationResponse], int]:
+        """
+        Evaluate a list of answers in chunks of up to 5 non-empty questions per Groq call
+        (reducing a 5-question interview submission from 5 upstream AI calls to 1).
+        Blank answers are scored deterministically locally without spending Groq quota.
+        """
+        results: List[Optional[EvaluationResponse]] = [None] * len(items)
+        non_empty_indices: List[int] = []
 
-        try:
-            return EvaluationResponse.model_validate({
-                "score": parsed["score"],
-                "correctness": parsed["correctness"],
-                "relevance": parsed["relevance"],
-                "completeness": parsed["completeness"],
-                "strengths": strengths,
-                "weaknesses": weaknesses,
-                "missingConcepts": missing,
-                "missedConcepts": missing,
-                "matchedConcepts": matched_concepts,
-                "improvements": improvements,
-                "improvementSuggestions": improvements,
-                "modelAnswer": model_answer,
-                "explanation": explanation,
-                "provider": "groq",
-            })
-        except Exception as e:
-            raise AIProviderError(f"Groq evaluation validation failed: {e}") from e
+        for idx, item in enumerate(items):
+            ans = item.get("studentAnswer", "")
+            if is_empty_answer(ans):
+                results[idx] = EvaluationResponse.model_validate(
+                    build_empty_evaluation_payload(
+                        question=item["question"],
+                        expected_concepts=item.get("expectedConcepts") or [],
+                        technology=technology,
+                        provider_name="groq",
+                    )
+                )
+            else:
+                non_empty_indices.append(idx)
+
+        ai_calls_made = 0
+        chunk_size = 5
+        for start in range(0, len(non_empty_indices), chunk_size):
+            chunk_idx = non_empty_indices[start : start + chunk_size]
+            if len(chunk_idx) == 1:
+                i = chunk_idx[0]
+                item = items[i]
+                results[i] = await self.evaluate_answer(
+                    question=item["question"],
+                    expected_concepts=item.get("expectedConcepts") or [],
+                    student_answer=item["studentAnswer"],
+                    technology=technology,
+                    difficulty=item.get("difficulty") or difficulty,
+                )
+                ai_calls_made += 1
+                continue
+
+            chunk_items = [items[i] for i in chunk_idx]
+            system_prompt, user_prompt = _build_batch_evaluation_prompts(
+                chunk_items=chunk_items,
+                technology=technology,
+                difficulty=difficulty,
+            )
+            max_toks = min(3800, 650 * len(chunk_items) + 400)
+            parsed = await self._chat_completion_json(
+                system_prompt, user_prompt, temperature=0.2, max_tokens=max_toks
+            )
+            ai_calls_made += 1
+
+            batch_evals = _parse_batch_evaluation_response(
+                parsed=parsed,
+                chunk_items=chunk_items,
+                provider_name="groq",
+            )
+            for local_pos, orig_idx in enumerate(chunk_idx):
+                results[orig_idx] = batch_evals[local_pos]
+
+        final_results: List[EvaluationResponse] = []
+        for idx, r in enumerate(results):
+            if r is None:
+                raise AIProviderError(f"Batch evaluation did not produce a result for item index {idx}.")
+            final_results.append(r)
+
+        return final_results, ai_calls_made
+
+
+def _build_batch_evaluation_prompts(
+    chunk_items: List[Dict[str, Any]],
+    technology: str,
+    difficulty: str,
+) -> tuple[str, str]:
+    system_prompt = (
+        "You are a Principal Software Engineer grading multiple candidate interview responses objectively. "
+        "Always respond with valid JSON ONLY containing a top-level 'evaluations' array in matching item order. "
+        "Never fabricate scores or technical facts. Evaluate every item independently using the exact 5-pillar rubric."
+    )
+    serialized_items = []
+    for idx, item in enumerate(chunk_items):
+        serialized_items.append(
+            {
+                "index": idx,
+                "difficulty": item.get("difficulty") or difficulty,
+                "question": item["question"],
+                "expectedConcepts": item.get("expectedConcepts") or [],
+                "studentAnswer": str(item.get("studentAnswer") or "").strip(),
+            }
+        )
+
+    user_prompt = f"""Evaluate all {len(chunk_items)} {technology} interview responses below using our 5-pillar rubric:
+- Technical correctness (40%): factual accuracy and absence of misconceptions.
+- Relevance (20%): directly answers the asked question within {technology}. Off-topic answers MUST score <= 20.
+- Completeness (20%): covers expected concepts without major omissions.
+- Clarity (10%): concise, logical structure.
+- Practical understanding (10%): applied reasoning or useful example where appropriate.
+
+Items to evaluate:
+{json.dumps(serialized_items, ensure_ascii=False)}
+
+Return ONLY a JSON object with this exact structure (one entry per index 0..{len(chunk_items) - 1}):
+{{
+  "evaluations": [
+    {{
+      "index": 0,
+      "correctness": <integer 0-100>,
+      "relevance": <integer 0-100>,
+      "completeness": <integer 0-100>,
+      "clarity": <integer 0-100>,
+      "practicalUnderstanding": <integer 0-100>,
+      "score": <integer 0-100>,
+      "strengths": ["specific strength referencing the candidate's answer"],
+      "weaknesses": ["specific technical gap or omission"],
+      "matchedConcepts": ["expected concepts demonstrated"],
+      "missingConcepts": ["expected concepts omitted or inaccurate"],
+      "incorrectConcepts": ["factual errors if any"],
+      "improvements": ["concrete actionable improvement"],
+      "modelAnswer": "Clear, accurate benchmark answer tailored to the question and difficulty.",
+      "whySuggestedAnswerIsBetter": "1-2 sentences explaining why the model answer is stronger.",
+      "explanation": "Concise scoring rationale summarizing all 5 rubric dimensions."
+    }}
+  ]
+}}"""
+    return system_prompt, user_prompt
+
+
+def _parse_batch_evaluation_response(
+    parsed: Any,
+    chunk_items: List[Dict[str, Any]],
+    provider_name: str,
+) -> List[EvaluationResponse]:
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("evaluations"), list):
+        raise AIProviderError(f"{provider_name} batch evaluation did not return an 'evaluations' list.")
+
+    raw_evals = parsed["evaluations"]
+    expected_len = len(chunk_items)
+    if len(raw_evals) < expected_len:
+        raise AIProviderError(
+            f"Incomplete {provider_name} batch evaluation: expected {expected_len} items, got {len(raw_evals)}."
+        )
+
+    by_index: Dict[int, Any] = {}
+    for pos, entry in enumerate(raw_evals):
+        if isinstance(entry, dict) and entry.get("index") is not None:
+            try:
+                idx_val = int(entry["index"])
+                if 0 <= idx_val < expected_len and idx_val not in by_index:
+                    by_index[idx_val] = entry
+            except (ValueError, TypeError):
+                pass
+
+    validated: List[EvaluationResponse] = []
+    for idx in range(expected_len):
+        raw_entry = by_index.get(idx) if len(by_index) == expected_len else raw_evals[idx]
+        expected_concepts = chunk_items[idx].get("expectedConcepts") or []
+        validated.append(
+            _parse_and_validate_evaluation(
+                parsed=raw_entry,
+                expected_concepts=expected_concepts,
+                provider_name=provider_name,
+            )
+        )
+    return validated
 
 
 def get_ai_provider() -> BaseAIProvider:
-    """Factory to retrieve configured AI provider based on environment variables"""
-    if not is_valid_api_key(settings.GROQ_API_KEY):
-        settings.refresh_from_dotenv_if_needed()
+    """Factory to retrieve configured AI provider based on environment variables."""
+    settings.refresh_from_dotenv_if_needed()
     provider_type = settings.AI_PROVIDER.lower().strip()
 
     if provider_type == "groq":
@@ -869,10 +1809,9 @@ def get_ai_provider() -> BaseAIProvider:
         )
 
     if provider_type == "gemini":
-        if not settings.GEMINI_API_KEY or not settings.GEMINI_API_KEY.strip():
-            raise ValueError(
-                "AI_PROVIDER is set to 'gemini' but GEMINI_API_KEY is not configured. "
-                "Provide a valid GEMINI_API_KEY in environment or switch AI_PROVIDER to 'groq'."
+        if not is_valid_api_key(settings.GEMINI_API_KEY):
+            raise AIProviderConfigurationError(
+                "GEMINI_API_KEY is missing in your ai-service/.env file."
             )
         return GeminiAIProvider(api_key=settings.GEMINI_API_KEY, model_name=settings.GEMINI_MODEL)
 

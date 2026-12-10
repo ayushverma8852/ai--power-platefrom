@@ -76,15 +76,16 @@ public class AuthService {
     }
 
     public AuthResponse login(LoginRequest request) {
+        String identifier = request.getUsernameOrEmail().trim();
         Authentication authentication = authenticationManager.authenticate(
-            new UsernamePasswordAuthenticationToken(request.getUsernameOrEmail().trim(), request.getPassword())
+            new UsernamePasswordAuthenticationToken(identifier, request.getPassword())
         );
 
         SecurityContextHolder.getContext().setAuthentication(authentication);
         String jwt = tokenProvider.generateToken(authentication);
 
-        String identifier = request.getUsernameOrEmail().trim();
-        User user = userRepository.findByUsernameOrEmail(identifier, identifier)
+        Long userId = ((com.interviewprep.security.UserPrincipal) authentication.getPrincipal()).getId();
+        User user = userRepository.findById(userId)
             .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         return new AuthResponse(jwt, UserResponse.fromEntity(user));

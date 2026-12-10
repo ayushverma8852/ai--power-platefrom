@@ -13,18 +13,18 @@ export default function Card({
 }) {
   return (
     <div
-      className={`bg-white rounded-2xl border border-slate-200/80 shadow-xs transition-all duration-200 ${
-        hoverEffect ? 'hover:shadow-md hover:border-slate-300' : ''
+      className={`bg-white rounded-xl border border-slate-200 ${
+        hoverEffect ? 'transition-colors duration-150 hover:border-slate-300' : ''
       } ${className}`}
       {...props}
     >
       {(title || subtitle || action) && (
         <div
-          className={`flex items-start justify-between px-6 py-5 border-b border-slate-100 ${headerClassName}`}
+          className={`flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-100 ${headerClassName}`}
         >
-          <div>
+          <div className="min-w-0">
             {title && (
-              <h3 className="text-base font-semibold text-slate-900 tracking-tight">
+              <h3 className="text-sm sm:text-base font-semibold text-slate-900 tracking-tight">
                 {title}
               </h3>
             )}
@@ -34,10 +34,10 @@ export default function Card({
               </p>
             )}
           </div>
-          {action && <div className="shrink-0 ml-4">{action}</div>}
+          {action && <div className="shrink-0">{action}</div>}
         </div>
       )}
-      <div className={`p-6 ${bodyClassName}`}>{children}</div>
+      <div className={`p-5 ${bodyClassName}`}>{children}</div>
     </div>
   );
 }

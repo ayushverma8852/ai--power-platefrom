@@ -1,286 +1,287 @@
 import React, { useState, useEffect } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  Settings as SettingsIcon,
-  Bell,
-  Volume2,
-  Save,
-  CheckCircle2,
-  Sparkles,
-  Key,
   Cpu,
-  Zap,
-  ExternalLink,
+  CheckCircle2,
+  AlertCircle,
   ShieldCheck,
-  Eye,
-  EyeOff,
   RefreshCw,
-  AlertCircle
+  Save,
+  LogOut,
+  User,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { checkAiServiceStatus } from '../../services/aiService';
+import PageHeader from '../../components/common/PageHeader';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
 import Badge from '../../components/common/Badge';
-import {
-  getSelectedAIModel,
-  setSelectedAIModel,
-  getEvaluationMode,
-  setEvaluationMode,
-  testGeminiConnection,
-  AI_MODES
-} from '../../services/aiService';
+import AlertBanner from '../../components/common/AlertBanner';
+
+const PREFS_STORAGE_KEY = 'interviewprep_ui_prefs';
+
+function loadSavedPrefs() {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (raw) {
+      return JSON.parse(raw);
+    }
+  } catch {
+    // ignore invalid local preference JSON
+  }
+  return {
+    showTimerByDefault: true,
+    showHintsToggle: true,
+    confirmBeforeSubmit: true,
+  };
+}
 
 export default function Settings() {
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [notifications, setNotifications] = useState(true);
-  const [autoSave, setAutoSave] = useState(true);
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
 
-  // Live AI Model States
-  const [evalMode, setEvalMode] = useState(AI_MODES.LIVE_AI);
-  const [selectedModel, setSelectedModel] = useState('openai/gpt-oss-120b');
   const [isTesting, setIsTesting] = useState(false);
-  const [testResult, setTestResult] = useState(null);
+  const [aiStatus, setAiStatus] = useState(null);
+  const [prefs, setPrefs] = useState(loadSavedPrefs);
+  const [savedNotice, setSavedNotice] = useState(false);
 
-  const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    setSelectedModel(getSelectedAIModel());
-    setEvalMode(getEvaluationMode());
-    handleTestKey();
-  }, []);
-
-  const handleTestKey = async () => {
+  const handleCheckConnection = async () => {
     setIsTesting(true);
-    setTestResult(null);
-    const result = await testGeminiConnection();
+    const result = await checkAiServiceStatus();
     setIsTesting(false);
-    setTestResult(result);
+    setAiStatus(result);
   };
 
-  const handleSave = (e) => {
-    e.preventDefault();
-    setSelectedAIModel(selectedModel);
-    setEvaluationMode(evalMode);
+  useEffect(() => {
+    handleCheckConnection();
+  }, []);
 
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2500);
+  const handleSavePrefs = (e) => {
+    e.preventDefault();
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2500);
+  };
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
-        <div>
-          <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-            <SettingsIcon className="w-6 h-6 text-slate-700" />
-            System & AI Engine Settings
-          </h2>
-          <p className="text-sm text-slate-500 mt-1">
-            Configure live AI evaluation preferences, Groq backend connectivity, and session audio cues.
-          </p>
-        </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Settings & System Diagnostics"
+        description="Inspect backend AI microservice health, manage workspace preferences, and review your session."
+      />
 
-        {saved && (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold animate-in fade-in">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>Settings Updated Successfully!</span>
-          </span>
-        )}
-      </div>
+      {savedNotice && (
+        <AlertBanner variant="success" message="Workspace preferences saved in this browser." />
+      )}
 
-      <div className="max-w-4xl space-y-6">
-        {/* 1. Live AI Model Engine Configuration */}
-        <div className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-6">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-blue-100/70 text-blue-600 flex items-center justify-center font-bold">
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Live AI Evaluation Engine (Groq Cloud)
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Verify backend Groq connectivity and manage AI microservice settings.
-                </p>
-              </div>
-            </div>
-            <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold">
-              Groq Integration
-            </span>
-          </div>
-
-          <form onSubmit={handleSave} className="space-y-5">
-            {/* Mode Selector */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setEvalMode(AI_MODES.LIVE_AI)}
-                className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
-                  evalMode === AI_MODES.LIVE_AI
-                    ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-500/20'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-blue-600" />
-                    <span>Live Groq AI Model</span>
-                  </span>
-                  {evalMode === AI_MODES.LIVE_AI && (
-                    <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Generates real-time interview questions and detailed technical evaluations via Groq Cloud.
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setEvalMode(AI_MODES.DETERMINISTIC)}
-                className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
-                  evalMode === AI_MODES.DETERMINISTIC
-                    ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-500/20'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                    <Zap className="w-4 h-4 text-amber-500" />
-                    <span>Deterministic Prototype Engine</span>
-                  </span>
-                  {evalMode === AI_MODES.DETERMINISTIC && (
-                    <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Transparent, deterministic rule-based scoring engine. Works instantly offline without needing an API key.
-                </p>
-              </button>
-            </div>
-
-            {/* Live Gemini Options */}
-            {evalMode === AI_MODES.LIVE_AI && (
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-4">
-                {/* Model Variant */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Active Groq Model
-                  </label>
-                  <select
-                    value={selectedModel}
-                    onChange={(e) => setSelectedModel(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm text-slate-800 bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
-                  >
-                    <option value="openai/gpt-oss-120b">Groq GPT-OSS 120B (Recommended)</option>
-                    <option value="openai/gpt-oss-20b">Groq GPT-OSS 20B (Ultra-Fast)</option>
-                    <option value="qwen/qwen3.8-27b">Groq Qwen 3.8 27B</option>
-                  </select>
-                </div>
-
-                {/* Backend AI Credential Security Notice */}
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Server-Managed AI Credentials</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
-                    AI provider keys and LLM settings are managed directly on the backend environment for security. The client browser never retains or transmits raw API credentials.
-                  </p>
-                </div>
-
-                {/* Test Connection Button */}
-                <div className="flex items-center justify-between pt-1">
-                  <button
-                    type="button"
-                    disabled={isTesting}
-                    onClick={handleTestKey}
-                    className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
-                  >
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-8 space-y-6">
+          {/* 1. Backend & AI Microservice Diagnostics */}
+          <Card
+            title="Backend & AI Service Health"
+            subtitle="Live status reported by the Spring Boot API (/api/health) and FastAPI AI microservice"
+            action={
+              aiStatus && (
+                <Badge
+                  variant={
+                    aiStatus.state === 'READY'
+                      ? 'emerald'
+                      : aiStatus.state === 'DEGRADED'
+                      ? 'amber'
+                      : 'rose'
+                  }
+                  dot
+                >
+                  {aiStatus.state === 'READY'
+                    ? 'Ready'
+                    : aiStatus.state === 'DEGRADED'
+                    ? 'Degraded'
+                    : 'Unavailable'}
+                </Badge>
+              )
+            }
+          >
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="text-slate-500 block">Connection State</span>
+                  <span className="font-semibold text-slate-900 mt-0.5 inline-flex items-center gap-1.5">
                     {isTesting ? (
+                      'Checking...'
+                    ) : aiStatus?.state === 'READY' ? (
                       <>
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                        <span>Testing Backend AI Service...</span>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                        Ready (Provider Reachable)
+                      </>
+                    ) : aiStatus?.state === 'DEGRADED' ? (
+                      <>
+                        <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                        Degraded (Upstream Failed)
                       </>
                     ) : (
                       <>
-                        <Cpu className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Test Backend Connection</span>
+                        <AlertCircle className="w-3.5 h-3.5 text-rose-700" />
+                        Unavailable
                       </>
                     )}
-                  </button>
+                  </span>
+                </div>
 
-                  {testResult && (
-                    <div className={`text-xs font-semibold flex items-center gap-1.5 ${
-                      testResult.success ? 'text-emerald-600' : 'text-rose-600'
-                    }`}>
-                      {testResult.success ? (
-                        <>
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>Connected successfully!</span>
-                        </>
-                      ) : (
-                        <>
-                          <AlertCircle className="w-4 h-4 shrink-0" />
-                          <span className="truncate max-w-[240px]">{testResult.error || testResult.message}</span>
-                        </>
-                      )}
-                    </div>
-                  )}
+                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="text-slate-500 block">AI Provider</span>
+                  <span className="font-semibold text-slate-900 mt-0.5 block capitalize">
+                    {aiStatus?.provider || 'Groq'}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="text-slate-500 block">Configured Model</span>
+                  <span className="font-mono text-[11px] font-semibold text-slate-900 mt-0.5 block break-all">
+                    {aiStatus?.model || 'Not reported'}
+                  </span>
                 </div>
               </div>
-            )}
 
-            {/* Save AI Settings Button */}
-            <div className="pt-2 flex justify-end">
-              <button
-                type="submit"
-                className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-2 shadow-sm shadow-blue-500/20 cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                <span>Save AI Engine Preferences</span>
-              </button>
+              {aiStatus && !aiStatus.success && (
+                <AlertBanner
+                  variant="error"
+                  title="Diagnostic Error:"
+                  message={aiStatus.error || 'Could not reach Spring Boot or FastAPI AI service.'}
+                />
+              )}
+
+              <div className="p-3.5 rounded-lg border border-slate-200 flex items-start gap-2.5 text-xs text-slate-600">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  API keys and LLM configuration are managed exclusively on the backend in{' '}
+                  <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-800">
+                    ai-service/.env
+                  </code>
+                  . Credentials are never exposed to or stored in the browser.
+                </p>
+              </div>
+
+              <div className="flex justify-end">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={isTesting ? RefreshCw : Cpu}
+                  disabled={isTesting}
+                  onClick={handleCheckConnection}
+                >
+                  {isTesting ? 'Checking Connection...' : 'Test Backend Connection'}
+                </Button>
+              </div>
             </div>
-          </form>
+          </Card>
+
+          {/* 2. Workspace Preferences */}
+          <Card
+            title="Workspace Preferences"
+            subtitle="Client-side preferences stored in this browser"
+          >
+            <form onSubmit={handleSavePrefs} className="space-y-3 text-xs">
+              <label className="flex items-center justify-between p-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                <div>
+                  <div className="font-semibold text-slate-900">Show Session Elapsed Timer</div>
+                  <div className="text-slate-500 mt-0.5">
+                    Display the elapsed session clock during active interviews.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={prefs.showTimerByDefault}
+                  onChange={(e) =>
+                    setPrefs({ ...prefs, showTimerByDefault: e.target.checked })
+                  }
+                  className="w-4 h-4 text-blue-700 rounded border-slate-300 focus:ring-blue-600 cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                <div>
+                  <div className="font-semibold text-slate-900">Allow Preparation Hints</div>
+                  <div className="text-slate-500 mt-0.5">
+                    Enable the hint toggle on interview questions when hints are available.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={prefs.showHintsToggle}
+                  onChange={(e) =>
+                    setPrefs({ ...prefs, showHintsToggle: e.target.checked })
+                  }
+                  className="w-4 h-4 text-blue-700 rounded border-slate-300 focus:ring-blue-600 cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                <div>
+                  <div className="font-semibold text-slate-900">Submission Confirmation Prompt</div>
+                  <div className="text-slate-500 mt-0.5">
+                    Review answered vs. unanswered question count before triggering evaluation.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={prefs.confirmBeforeSubmit}
+                  onChange={(e) =>
+                    setPrefs({ ...prefs, confirmBeforeSubmit: e.target.checked })
+                  }
+                  className="w-4 h-4 text-blue-700 rounded border-slate-300 focus:ring-blue-600 cursor-pointer"
+                />
+              </label>
+
+              <div className="pt-2 flex justify-end">
+                <Button type="submit" variant="primary" size="sm" icon={Save}>
+                  Save Preferences
+                </Button>
+              </div>
+            </form>
+          </Card>
         </div>
 
-        {/* 2. Session Experience */}
-        <Card title="Interview Session Experience" subtitle="Controls active during live practice sessions">
-          <form onSubmit={handleSave} className="space-y-4 text-xs">
-            {/* Sound Toggle */}
-            <label className="flex items-center justify-between p-3.5 rounded-xl border border-slate-100 hover:bg-slate-50/80 transition-colors cursor-pointer">
-              <div className="flex items-center gap-3">
-                <Volume2 className="w-5 h-5 text-slate-600" />
-                <div>
-                  <div className="font-bold text-slate-900 text-xs">Timer & Question Audio Chimes</div>
-                  <div className="text-slate-500 text-[11px]">Play soft chime when advancing through questions</div>
+        {/* 3. Account & Authentication */}
+        <div className="lg:col-span-4">
+          <Card
+            title="Account & Session"
+            subtitle="Active JWT session and profile actions"
+          >
+            <div className="space-y-4 text-xs">
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-semibold text-slate-900">
+                  {user?.name || 'Candidate'}
+                </div>
+                <div className="text-slate-500 break-all">{user?.email}</div>
+                <div className="text-[11px] text-slate-500 pt-1">
+                  Authenticated via Spring Security JWT
                 </div>
               </div>
-              <input
-                type="checkbox"
-                checked={soundEnabled}
-                onChange={(e) => setSoundEnabled(e.target.checked)}
-                className="w-4 h-4 text-blue-600 rounded-sm focus:ring-blue-500 cursor-pointer"
-              />
-            </label>
 
-            {/* Notification Toggle */}
-            <label className="flex items-center justify-between p-3.5 rounded-xl border border-slate-100 hover:bg-slate-50/80 transition-colors cursor-pointer">
-              <div className="flex items-center gap-3">
-                <Bell className="w-5 h-5 text-slate-600" />
-                <div>
-                  <div className="font-bold text-slate-900 text-xs">Performance Progress Alerts</div>
-                  <div className="text-slate-500 text-[11px]">Receive tips when practice readiness scores improve</div>
-                </div>
+              <div className="flex flex-col gap-2.5">
+                <Link to="/profile" className="w-full">
+                  <Button variant="secondary" size="sm" icon={User} className="w-full">
+                    Edit Profile
+                  </Button>
+                </Link>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  icon={LogOut}
+                  onClick={handleLogout}
+                  className="w-full"
+                >
+                  Sign Out
+                </Button>
               </div>
-              <input
-                type="checkbox"
-                checked={notifications}
-                onChange={(e) => setNotifications(e.target.checked)}
-                className="w-4 h-4 text-blue-600 rounded-sm focus:ring-blue-500 cursor-pointer"
-              />
-            </label>
-          </form>
-        </Card>
+            </div>
+          </Card>
+        </div>
       </div>
     </div>
   );

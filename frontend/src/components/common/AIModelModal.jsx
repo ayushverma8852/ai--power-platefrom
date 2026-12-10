@@ -1,215 +1,113 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Sparkles,
   Cpu,
   CheckCircle2,
   AlertCircle,
   ShieldCheck,
-  Zap,
-  Check,
   RefreshCw,
-  X
 } from 'lucide-react';
 import Modal from './Modal';
-import {
-  getSelectedAIModel,
-  setSelectedAIModel,
-  getEvaluationMode,
-  setEvaluationMode,
-  testGeminiConnection,
-  AI_MODES
-} from '../../services/aiService';
+import Button from './Button';
+import { checkAiServiceStatus } from '../../services/aiService';
 
 export default function AIModelModal({ isOpen, onClose, onConfigSaved }) {
-  const [selectedModel, setSelectedModel] = useState('openai/gpt-oss-120b');
-  const [evalMode, setEvalMode] = useState(AI_MODES.LIVE_AI);
   const [isTesting, setIsTesting] = useState(false);
-  const [testResult, setTestResult] = useState(null); // { success: boolean, message: string }
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [statusResult, setStatusResult] = useState(null);
 
   useEffect(() => {
     if (isOpen) {
-      setSelectedModel(getSelectedAIModel());
-      setEvalMode(getEvaluationMode());
-      setTestResult(null);
-      setSaveSuccess(false);
-      handleTestKey();
+      handleCheckStatus();
     }
   }, [isOpen]);
 
-  const handleTestKey = async () => {
+  const handleCheckStatus = async () => {
     setIsTesting(true);
-    setTestResult(null);
-
-    const result = await testGeminiConnection();
+    const result = await checkAiServiceStatus();
     setIsTesting(false);
-    setTestResult(result);
-  };
-
-  const handleSave = () => {
-    setSelectedAIModel(selectedModel);
-    setEvaluationMode(evalMode);
-
-    setSaveSuccess(true);
-    setTimeout(() => {
-      setSaveSuccess(false);
-      if (onConfigSaved) onConfigSaved();
-      onClose();
-    }, 700);
+    setStatusResult(result);
+    if (onConfigSaved) onConfigSaved();
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="AI Evaluation Engine Configuration">
-      <div className="space-y-6">
-        {/* Engine Mode Toggle */}
-        <div className="space-y-2">
-          <label className="block text-xs font-bold text-slate-900 uppercase tracking-wider">
-            Evaluation Engine Mode
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setEvalMode(AI_MODES.LIVE_AI)}
-              className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                evalMode === AI_MODES.LIVE_AI
-                  ? 'border-blue-600 bg-blue-50/60 ring-2 ring-blue-500/20 shadow-xs'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-blue-600" />
-                  <span>Live Groq AI Model</span>
-                </span>
-                {evalMode === AI_MODES.LIVE_AI && (
-                  <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Real-time LLM evaluation with deep semantic feedback and custom model answers.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setEvalMode(AI_MODES.DETERMINISTIC)}
-              className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                evalMode === AI_MODES.DETERMINISTIC
-                  ? 'border-blue-600 bg-blue-50/60 ring-2 ring-blue-500/20 shadow-xs'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                  <Zap className="w-4 h-4 text-amber-500" />
-                  <span>Deterministic Prototype</span>
-                </span>
-                {evalMode === AI_MODES.DETERMINISTIC && (
-                  <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Instant rule-based scoring engine. No API key or internet calls required.
-              </p>
-            </button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="AI Evaluation Service Status"
+      description="Live health and configuration reported by the Spring Boot and FastAPI backend."
+    >
+      <div className="space-y-4">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-700">
+              Connection Status
+            </span>
+            {isTesting ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-700" />
+                Checking...
+              </span>
+            ) : statusResult?.state === 'READY' ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                <CheckCircle2 className="w-4 h-4" />
+                Ready (Verified)
+              </span>
+            ) : statusResult?.state === 'DEGRADED' ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
+                <AlertCircle className="w-4 h-4" />
+                Degraded
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700">
+                <AlertCircle className="w-4 h-4" />
+                Unavailable
+              </span>
+            )}
           </div>
+
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 text-xs">
+            <div>
+              <span className="text-slate-500 block">Provider</span>
+              <span className="font-semibold text-slate-900 capitalize">
+                {statusResult?.provider || 'Groq'}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Active Model</span>
+              <span className="font-mono text-[11px] font-semibold text-slate-900 break-all">
+                {statusResult?.model || 'Not reported'}
+              </span>
+            </div>
+          </div>
+
+          {statusResult && !statusResult.success && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              {statusResult.error || 'AI service is currently unreachable.'}
+            </div>
+          )}
         </div>
 
-        {/* Live Gemini AI Settings (Visible when Live AI mode is selected) */}
-        {evalMode === AI_MODES.LIVE_AI && (
-          <div className="space-y-4 pt-2 border-t border-slate-100">
-            {/* Model Variant Selector */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Groq Model Variant
-              </label>
-              <select
-                value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm text-slate-800 bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
-              >
-                <option value="openai/gpt-oss-120b">Groq GPT-OSS 120B (Recommended)</option>
-                <option value="openai/gpt-oss-20b">Groq GPT-OSS 20B (Ultra-Fast)</option>
-                <option value="qwen/qwen3.8-27b">Groq Qwen 3.8 27B</option>
-              </select>
-            </div>
+        <div className="rounded-lg border border-slate-200 p-3.5 flex items-start gap-2.5 text-xs text-slate-600">
+          <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            API credentials and model routing are managed securely on the server inside{' '}
+            <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-800">ai-service/.env</code>.
+            No API secrets are stored in the browser.
+          </p>
+        </div>
 
-            {/* Backend AI Credential Security Notice */}
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Backend Managed AI Credentials</span>
-              </div>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                LLM API keys and model credentials are strictly isolated on the server environment (FastAPI AI microservice). Browser local storage does not hold API secrets.
-              </p>
-            </div>
-
-            {/* Test Connection Button */}
-            <div className="flex items-center justify-between pt-1">
-              <button
-                type="button"
-                disabled={isTesting}
-                onClick={handleTestKey}
-                className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
-              >
-                {isTesting ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                    <span>Testing Connection...</span>
-                  </>
-                ) : (
-                  <>
-                    <Cpu className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Test Backend AI Connection</span>
-                  </>
-                )}
-              </button>
-
-              {testResult && (
-                <div className={`text-xs font-semibold flex items-center gap-1.5 ${
-                  testResult.success ? 'text-emerald-600' : 'text-rose-600'
-                }`}>
-                  {testResult.success ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>Connected successfully!</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span className="truncate max-w-[200px]">{testResult.error || testResult.message}</span>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Footer Buttons */}
-        <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+        <div className="pt-2 flex items-center justify-between gap-3 border-t border-slate-100">
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={isTesting ? RefreshCw : Cpu}
+            disabled={isTesting}
+            onClick={handleCheckStatus}
           >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 shadow-sm shadow-blue-500/25 transition-all cursor-pointer"
-          >
-            {saveSuccess ? (
-              <>
-                <Check className="w-4 h-4" />
-                <span>Settings Saved!</span>
-              </>
-            ) : (
-              <span>Save & Apply Engine</span>
-            )}
-          </button>
+            {isTesting ? 'Checking...' : 'Re-check Connection'}
+          </Button>
+          <Button variant="primary" size="sm" onClick={onClose}>
+            Close
+          </Button>
         </div>
       </div>
     </Modal>

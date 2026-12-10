@@ -1,5 +1,6 @@
 package com.interviewprep;
 
+import com.interviewprep.dto.ai.AiBatchEvaluationItemDto;
 import com.interviewprep.dto.ai.AiEvaluationResponse;
 import com.interviewprep.dto.ai.AiQuestionItemDto;
 import com.interviewprep.exception.AiServiceException;
@@ -145,8 +146,56 @@ class AiServiceClientTests {
         AiServiceClient hClient = new AiServiceClient(stubWebClient(HttpStatus.SERVICE_UNAVAILABLE, readyJson));
         Map<String, Object> health = hClient.getAiHealth();
         assertEquals("groq", health.get("provider"));
+        assertEquals("UNAVAILABLE", health.get("status"));
         assertEquals(false, health.get("ready"));
         assertEquals(false, health.get("configured"));
         assertEquals("GROQ_API_KEY is missing in your ai-service/.env file.", health.get("configError"));
+
+        String degradedJson = "{\"status\":\"NOT_READY\",\"healthState\":\"DEGRADED\",\"ready\":false,\"provider\":\"groq\",\"model\":\"openai/gpt-oss-120b\",\"configured\":true,\"connectivityChecked\":true,\"reachable\":false,\"configError\":\"Invalid GROQ_API_KEY: Groq API authentication failed.\"}";
+        AiServiceClient dClient = new AiServiceClient(stubWebClient(HttpStatus.SERVICE_UNAVAILABLE, degradedJson));
+        Map<String, Object> degraded = dClient.getAiHealth();
+        assertEquals("DEGRADED", degraded.get("status"));
+        assertEquals(false, degraded.get("ready"));
+        assertEquals(false, degraded.get("reachable"));
+    }
+
+    @Test
+    void testEvaluateBatchParsesResponsesAndPropagates429Headers() {
+        String batchJson = """
+            {
+              "provider": "groq",
+              "totalItems": 2,
+              "aiCallsMade": 1,
+              "evaluations": [
+                {"score": 84, "correctness": 85, "relevance": 90, "completeness": 78, "modelAnswer": "Ans 1", "provider": "groq"},
+                {"score": 76, "correctness": 75, "relevance": 85, "completeness": 70, "modelAnswer": "Ans 2", "provider": "groq"}
+              ]
+            }
+            """;
+        AiServiceClient okClient = new AiServiceClient(stubWebClient(HttpStatus.OK, batchJson));
+        List<AiBatchEvaluationItemDto> batchReq = List.of(
+            new AiBatchEvaluationItemDto("1", "Q1?", List.of("a"), "A1", "Intermediate"),
+            new AiBatchEvaluationItemDto("2", "Q2?", List.of("b"), "A2", "Intermediate")
+        );
+        List<AiEvaluationResponse> evals = okClient.evaluateBatch("Java", "Intermediate", batchReq);
+        assertEquals(2, evals.size());
+        assertEquals(84, evals.get(0).getScore());
+        assertEquals(76, evals.get(1).getScore());
+
+        ExchangeFunction rateLimitedExchange = request -> Mono.just(
+            ClientResponse.create(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                .header("Retry-After", "18")
+                .header("X-RateLimit-Scope", "tpm")
+                .body("{\"detail\":\"Groq token-per-minute (TPM) limit exceeded. Please wait about 18 seconds and click Retry.\"}")
+                .build()
+        );
+        AiServiceClient rlClient = new AiServiceClient(WebClient.builder().exchangeFunction(rateLimitedExchange).build());
+        AiServiceException ex = assertThrows(AiServiceException.class, () ->
+            rlClient.evaluateBatch("Java", "Intermediate", batchReq)
+        );
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, ex.getStatus());
+        assertEquals(Integer.valueOf(18), ex.getRetryAfterSeconds());
+        assertEquals("tpm", ex.getRateLimitScope());
     }
 }

@@ -3,17 +3,12 @@ import { Link } from 'react-router-dom';
 import {
   Trophy,
   TrendingUp,
-  Award,
-  Target,
-  BarChart2,
+  BarChart3,
   CheckCircle2,
-  ArrowRight,
-  Sparkles,
-  Zap,
-  Clock,
-  BookOpen,
   AlertTriangle,
-  RotateCcw
+  Play,
+  FileQuestion,
+  Target,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -25,14 +20,15 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
-  Cell
 } from 'recharts';
 import { useInterview } from '../../context/InterviewContext';
 import { historyService } from '../../services/historyService';
+import PageHeader from '../../components/common/PageHeader';
+import StatCard from '../../components/common/StatCard';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
-import ProgressBar from '../../components/common/ProgressBar';
+import Button from '../../components/common/Button';
+import AlertBanner from '../../components/common/AlertBanner';
 
 export default function Performance() {
   const { history } = useInterview();
@@ -49,387 +45,337 @@ export default function Performance() {
         const res = await historyService.getPerformanceAnalytics();
         if (mounted) setAnalytics(res);
       } catch (err) {
-        if (mounted) setAnalyticsError(err.message || 'Failed to load performance analytics from backend.');
+        if (mounted) {
+          setAnalyticsError(err.message || 'Failed to load performance analytics from backend.');
+        }
       } finally {
         if (mounted) setIsLoading(false);
       }
     }
     loadAnalytics();
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, [history.length]);
 
-  const completedHistory = history.filter((h) => !h.status || h.status === 'COMPLETED');
-  const totalInterviews = completedHistory.length;
+  const completedHistory = history.filter((h) => h.status === 'COMPLETED');
+  const totalCompleted = completedHistory.length;
   const scores = completedHistory.map((h) => h.score ?? h.overallScore ?? 0);
-  const avgScore = analytics?.overallAverageScore !== undefined
-    ? Math.round(analytics.overallAverageScore)
-    : (totalInterviews > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / totalInterviews) : 0);
-  const bestScore = analytics?.bestScore !== undefined
-    ? analytics.bestScore
-    : (totalInterviews > 0 ? Math.max(...scores) : 0);
-  const totalMinutes = completedHistory.reduce((acc, h) => acc + (h.durationMinutes || 15), 0);
 
-  // Prefer authoritative backend scoreTrend; fall back to completed history
-  const displayTrendData = (analytics?.scoreTrend && analytics.scoreTrend.length > 0)
-    ? analytics.scoreTrend.map((pt, index) => ({
-        name: `Session ${index + 1}`,
-        date: pt.date,
-        tech: pt.technology,
-        score: pt.score ?? 0
-      }))
-    : [...completedHistory].reverse().map((item, index) => ({
-        name: `Session ${index + 1}`,
-        date: item.date,
-        tech: item.technology,
-        score: item.score ?? item.overallScore ?? 0
-      }));
+  const avgScore =
+    analytics?.overallAverageScore !== undefined && totalCompleted > 0
+      ? Math.round(analytics.overallAverageScore)
+      : totalCompleted > 0
+      ? Math.round(scores.reduce((a, b) => a + b, 0) / totalCompleted)
+      : 0;
 
-  // Prefer authoritative backend technologyPerformance merged with core stacks
-  const techs = ['Java', 'Python', 'JavaScript', 'React', 'SQL'];
-  const backendTechMap = new Map(
-    (analytics?.technologyPerformance || []).map((t) => [(t.technology || '').toLowerCase(), t])
+  const bestScore =
+    analytics?.bestScore !== undefined && totalCompleted > 0
+      ? analytics.bestScore
+      : totalCompleted > 0
+      ? Math.max(...scores)
+      : 0;
+
+  const totalQuestionsPracticed = completedHistory.reduce(
+    (sum, item) => sum + (item.questionCount || 0),
+    0
   );
-  const techPerformance = techs.map((techName) => {
-    const backendEntry = backendTechMap.get(techName.toLowerCase());
-    if (backendEntry) {
-      return {
-        technology: techName,
-        score: Math.round(backendEntry.averageScore || 0),
-        attempts: backendEntry.interviewsCount || 0
-      };
-    }
-    const techSessions = completedHistory.filter(h => (h.technology || '').toLowerCase() === techName.toLowerCase());
-    if (techSessions.length > 0) {
-      const sum = techSessions.reduce((acc, s) => acc + (s.score ?? s.overallScore ?? 0), 0);
-      return {
-        technology: techName,
-        score: Math.round(sum / techSessions.length),
-        attempts: techSessions.length
-      };
-    }
-    return { technology: techName, score: 0, attempts: 0 };
-  });
 
-  // Authoritative strong & weak topics from MySQL evaluation records
-  const strongTopics = (analytics?.strongTopics || []).map((topic) => ({
-    name: topic,
-    tech: 'Evaluated Topic',
-    score: 80,
-    status: 'Strong (75%+)'
-  }));
-  const weakTopics = (analytics?.weakTopics || []).map((topic) => ({
-    name: topic,
-    tech: 'Evaluated Topic',
-    score: 60,
-    status: 'Needs Practice',
-    action: 'Review missed concepts and practice this topic in a targeted mock interview.'
-  }));
+  // Authoritative score trend from backend or completed history
+  const trendData =
+    analytics?.scoreTrend && analytics.scoreTrend.length > 0
+      ? analytics.scoreTrend.map((pt, idx) => ({
+          label: pt.date || `#${idx + 1}`,
+          technology: pt.technology,
+          score: pt.score ?? 0,
+        }))
+      : [...completedHistory].reverse().map((item, idx) => ({
+          label: item.date || `#${idx + 1}`,
+          technology: item.technology,
+          score: item.score ?? item.overallScore ?? 0,
+        }));
+
+  // Authoritative technology-wise performance (only technologies actually attempted)
+  const techPerformance =
+    analytics?.technologyPerformance && analytics.technologyPerformance.length > 0
+      ? analytics.technologyPerformance.map((t) => ({
+          technology: t.technology,
+          averageScore: Math.round(t.averageScore || 0),
+          interviewsCount: t.interviewsCount || 0,
+        }))
+      : Object.values(
+          completedHistory.reduce((acc, item) => {
+            const tech = item.technology || 'Other';
+            if (!acc[tech]) {
+              acc[tech] = { technology: tech, total: 0, count: 0 };
+            }
+            acc[tech].total += item.score ?? item.overallScore ?? 0;
+            acc[tech].count += 1;
+            return acc;
+          }, {})
+        ).map((entry) => ({
+          technology: entry.technology,
+          averageScore: Math.round(entry.total / entry.count),
+          interviewsCount: entry.count,
+        }));
+
+  const strongTopics = analytics?.strongTopics || [];
+  const weakTopics = analytics?.weakTopics || [];
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-              <Trophy className="w-3.5 h-3.5 text-blue-600" />
-              Comprehensive Analytics
-            </span>
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Performance Analytics
-          </h2>
-          <p className="text-sm text-slate-500 mt-1">
-            Track your score trajectories, technology-specific competencies, and targeted weak points.
-          </p>
-        </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Performance Analytics"
+        description="Track score progression, technology-level averages, and topic strengths based on your evaluated interviews."
+        actions={
+          <Link to="/start-interview">
+            <Button variant="primary" size="sm" icon={Play}>
+              Start Practice Session
+            </Button>
+          </Link>
+        }
+      />
 
-        <Link to="/start-interview">
-          <button className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm shadow-blue-500/20">
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Practice Weak Topics</span>
-          </button>
-        </Link>
-      </div>
+      {analyticsError && <AlertBanner variant="error" message={analyticsError} />}
 
-      {/* KPI Stat Cards */}
-      {analyticsError && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
-          {analyticsError}
-        </div>
-      )}
       {isLoading && !analytics && (
-        <div className="text-xs text-slate-500 font-medium">Loading performance analytics from backend...</div>
+        <div className="text-xs text-slate-500">Loading analytics from backend...</div>
       )}
+
+      {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-1">
-          <div className="text-xs font-semibold text-slate-500">Average Score</div>
-          <div className="text-3xl font-extrabold text-slate-900">{avgScore}%</div>
-          <div className={`text-[11px] font-semibold flex items-center gap-1 mt-1 ${avgScore >= 75 ? 'text-emerald-600' : 'text-slate-500'}`}>
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>{totalInterviews === 0 ? 'Complete a mock interview' : avgScore >= 75 ? 'Strong readiness benchmark' : 'Keep practicing to reach 75%+'}</span>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-1">
-          <div className="text-xs font-semibold text-slate-500">Best Score</div>
-          <div className="text-3xl font-extrabold text-blue-600">{bestScore}%</div>
-          <div className="text-[11px] text-slate-500">
-            Top performance tier
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-1">
-          <div className="text-xs font-semibold text-slate-500">Total Interviews</div>
-          <div className="text-3xl font-extrabold text-slate-900">{totalInterviews}</div>
-          <div className="text-[11px] text-slate-500">
-            Completed mock rounds
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-1">
-          <div className="text-xs font-semibold text-slate-500">Total Practice Time</div>
-          <div className="text-3xl font-extrabold text-slate-900">
-            {Math.floor(totalMinutes / 60)}h {totalMinutes % 60}m
-          </div>
-          <div className="text-[11px] text-slate-500">
-            Active interview time
-          </div>
-        </div>
+        <StatCard
+          title="Average Score"
+          value={totalCompleted > 0 ? `${avgScore}%` : '—'}
+          subtitle={
+            totalCompleted > 0
+              ? avgScore >= 75
+                ? 'Above 75% readiness target'
+                : 'Target benchmark: 75%+'
+              : 'No completed interviews yet'
+          }
+          icon={TrendingUp}
+          color="blue"
+        />
+        <StatCard
+          title="Best Performance"
+          value={totalCompleted > 0 ? `${bestScore}%` : '—'}
+          subtitle={
+            totalCompleted > 0 ? 'Highest completed session score' : 'Complete a session to record'
+          }
+          icon={Trophy}
+          color="amber"
+        />
+        <StatCard
+          title="Completed Interviews"
+          value={totalCompleted}
+          subtitle="Evaluated mock rounds"
+          icon={CheckCircle2}
+          color="emerald"
+        />
+        <StatCard
+          title="Questions Evaluated"
+          value={totalQuestionsPracticed}
+          subtitle="Across all completed sessions"
+          icon={FileQuestion}
+          color="navy"
+        />
       </div>
 
-      {/* Recharts Analytics Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left: Score Progression Trend Chart (7 columns) */}
-        <div className="lg:col-span-7 bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
-                <TrendingUp className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Score Trend Progression</h3>
-                <p className="text-xs text-slate-500">Historical performance across completed sessions</p>
-              </div>
-            </div>
-            <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-lg">
-              Recharts Area
-            </span>
-          </div>
-
-          {displayTrendData.length === 0 ? (
-            <div className="h-64 w-full flex flex-col items-center justify-center text-center p-6 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <div className="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mb-3">
-                <TrendingUp className="w-6 h-6" />
-              </div>
-              <div className="text-sm font-bold text-slate-800">No mock interview sessions yet</div>
-              <div className="text-xs text-slate-500 mt-1 max-w-sm">
-                Complete your first interview to track your score progression and performance trajectory.
-              </div>
-              <Link to="/start-interview" className="mt-4">
-                <button className="px-4 py-2 rounded-xl bg-blue-600 text-white font-semibold text-xs hover:bg-blue-700 transition-colors cursor-pointer">
-                  Start First Interview
-                </button>
-              </Link>
+      {/* Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <Card
+          className="lg:col-span-7"
+          title="Score History"
+          subtitle="Chronological evaluation scores across completed interviews"
+        >
+          {trendData.length === 0 ? (
+            <div className="h-64 flex flex-col items-center justify-center text-center border border-dashed border-slate-200 rounded-lg bg-slate-50/70 p-6">
+              <TrendingUp className="w-6 h-6 text-slate-400 mb-2" />
+              <p className="text-sm font-medium text-slate-800">No score history available</p>
+              <p className="text-xs text-slate-500 mt-1 max-w-xs">
+                Complete your first interview to populate your score trend chart.
+              </p>
             </div>
           ) : (
-            <div className="h-64 w-full pt-4">
+            <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={displayTrendData} margin={{ top: 10, right: 20, left: -20, bottom: 0 }}>
+                <AreaChart data={trendData} margin={{ top: 10, right: 16, left: -20, bottom: 0 }}>
                   <defs>
-                    <linearGradient id="scoreColor" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#2563eb" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#2563eb" stopOpacity={0.0} />
+                    <linearGradient id="perfTrendFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#1D4ED8" stopOpacity={0.2} />
+                      <stop offset="95%" stopColor="#1D4ED8" stopOpacity={0.0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                  <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
-                  <YAxis domain={[0, 100]} stroke="#94a3b8" fontSize={11} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis dataKey="label" stroke="#64748B" fontSize={11} tickLine={false} />
+                  <YAxis domain={[0, 100]} stroke="#64748B" fontSize={11} tickLine={false} />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: '#0f172a',
+                      backgroundColor: '#0F172A',
                       border: 'none',
-                      borderRadius: '12px',
+                      borderRadius: '8px',
                       color: '#fff',
-                      fontSize: '12px'
+                      fontSize: '12px',
                     }}
-                    formatter={(val, name, item) => [`${val}%`, `Score (${item.payload.tech})`]}
+                    formatter={(val, _name, item) => [
+                      `${val}%`,
+                      item?.payload?.technology || 'Score',
+                    ]}
                   />
                   <Area
                     type="monotone"
                     dataKey="score"
-                    stroke="#2563eb"
-                    strokeWidth={3}
-                    fillOpacity={1}
-                    fill="url(#scoreColor)"
-                    dot={{ r: 4, fill: '#2563eb', stroke: '#fff', strokeWidth: 2 }}
-                    activeDot={{ r: 6, fill: '#1d4ed8' }}
+                    stroke="#1D4ED8"
+                    strokeWidth={2}
+                    fill="url(#perfTrendFill)"
+                    dot={{ r: 3.5, fill: '#1D4ED8', stroke: '#fff', strokeWidth: 2 }}
+                    activeDot={{ r: 5, fill: '#1E3A8A' }}
                   />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
-        </div>
+        </Card>
 
-        {/* Right: Technology-Wise Performance Bar Chart (5 columns) */}
-        <div className="lg:col-span-5 bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">
-                <BarChart2 className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Technology Performance</h3>
-                <p className="text-xs text-slate-500">Average score by tech stack</p>
-              </div>
-            </div>
-            <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">
-              Recharts Bar
-            </span>
-          </div>
-
-          {techPerformance.every(t => t.attempts === 0) ? (
-            <div className="h-64 w-full flex flex-col items-center justify-center text-center p-6 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <div className="w-12 h-12 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mb-3">
-                <BarChart2 className="w-6 h-6" />
-              </div>
-              <div className="text-sm font-bold text-slate-800">No technology data yet</div>
-              <div className="text-xs text-slate-500 mt-1 max-w-sm">
-                Practice Java, Python, React, JavaScript, or SQL to view domain-level performance breakdown.
-              </div>
+        <Card
+          className="lg:col-span-5"
+          title="Performance by Technology"
+          subtitle="Average score per evaluated stack"
+        >
+          {techPerformance.length === 0 ? (
+            <div className="h-64 flex flex-col items-center justify-center text-center border border-dashed border-slate-200 rounded-lg bg-slate-50/70 p-6">
+              <BarChart3 className="w-6 h-6 text-slate-400 mb-2" />
+              <p className="text-sm font-medium text-slate-800">No technology breakdown yet</p>
+              <p className="text-xs text-slate-500 mt-1 max-w-xs">
+                Scores grouped by technology will appear after completing sessions.
+              </p>
             </div>
           ) : (
-            <div className="h-64 w-full pt-4">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={techPerformance} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                  <XAxis dataKey="technology" stroke="#94a3b8" fontSize={11} tickLine={false} />
-                  <YAxis domain={[0, 100]} stroke="#94a3b8" fontSize={11} tickLine={false} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#0f172a',
-                      border: 'none',
-                      borderRadius: '12px',
-                      color: '#fff',
-                      fontSize: '12px'
-                    }}
-                    formatter={(val) => [`${val}%`, 'Avg Score']}
-                  />
-                  <Bar dataKey="score" radius={[6, 6, 0, 0]}>
-                    {techPerformance.map((entry, index) => (
-                      <Cell
-                        key={`cell-${index}`}
-                        fill={
-                          entry.technology === 'Java' ? '#f59e0b' :
-                          entry.technology === 'Python' ? '#3b82f6' :
-                          entry.technology === 'JavaScript' ? '#eab308' :
-                          entry.technology === 'React' ? '#06b6d4' : '#10b981'
-                        }
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="space-y-4">
+              <div className="h-52 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={techPerformance}
+                    margin={{ top: 10, right: 12, left: -20, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                    <XAxis dataKey="technology" stroke="#64748B" fontSize={11} tickLine={false} />
+                    <YAxis domain={[0, 100]} stroke="#64748B" fontSize={11} tickLine={false} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#0F172A',
+                        border: 'none',
+                        borderRadius: '8px',
+                        color: '#fff',
+                        fontSize: '12px',
+                      }}
+                      formatter={(val, _name, item) => [
+                        `${val}% (${item?.payload?.interviewsCount || 0} sessions)`,
+                        'Average',
+                      ]}
+                    />
+                    <Bar dataKey="averageScore" fill="#1D4ED8" radius={[6, 6, 0, 0]} maxBarSize={44} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="border-t border-slate-100 pt-3 space-y-1.5 text-xs">
+                {techPerformance.map((item) => (
+                  <div
+                    key={item.technology}
+                    className="flex items-center justify-between py-1"
+                  >
+                    <span className="font-medium text-slate-800">{item.technology}</span>
+                    <span className="text-slate-500 tabular-nums">
+                      {item.interviewsCount} session{item.interviewsCount === 1 ? '' : 's'} •{' '}
+                      <strong className="text-slate-900">{item.averageScore}%</strong>
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
-        </div>
+        </Card>
       </div>
 
-      {/* Strong Topics & Weak Topics Breakdown */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        {/* Strong Topics */}
-        <div className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-              <CheckCircle2 className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Strong Topics (80%+ Accuracy)</h3>
-              <p className="text-xs text-slate-500">Concepts you have consistently demonstrated mastery in</p>
-            </div>
-          </div>
-
+      {/* Strengths, Weaknesses & Improvement Recommendations */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <Card
+          title="Strong Topics"
+          subtitle="Topics averaging 75% or higher across evaluated answers"
+        >
           {strongTopics.length === 0 ? (
-            <div className="text-center py-8 text-xs text-slate-500 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <div className="font-semibold text-slate-700">No strong topics recorded yet</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">Complete interview drills to identify your strengths.</div>
+            <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg bg-slate-50/70">
+              No topics have reached the 75% mastery threshold yet.
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {strongTopics.map((topic, idx) => (
                 <div
                   key={idx}
-                  className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-emerald-50/40 hover:border-emerald-200 transition-colors space-y-2"
+                  className="p-3 rounded-lg border border-emerald-200 bg-emerald-50/60 flex items-center justify-between gap-3"
                 >
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span className="text-slate-800">{topic.name}</span>
-                    <span className="text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md font-mono">
-                      {topic.score}%
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="text-xs sm:text-sm font-medium text-slate-900 truncate">
+                      {topic}
                     </span>
                   </div>
-                  <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-500 rounded-full"
-                      style={{ width: `${topic.score}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>Stack: {topic.tech}</span>
-                    <span className="text-emerald-600 font-semibold">{topic.status}</span>
-                  </div>
+                  <Badge variant="emerald" size="sm">
+                    75%+ Avg
+                  </Badge>
                 </div>
               ))}
             </div>
           )}
-        </div>
+        </Card>
 
-        {/* Weak Topics */}
-        <div className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Weak Topics (Targeted Focus Areas)</h3>
-              <p className="text-xs text-slate-500">Identified conceptual gaps that need dedicated review</p>
-            </div>
-          </div>
-
+        <Card
+          title="Focus Areas & Recommendations"
+          subtitle="Topics averaging below 70% that benefit from targeted review"
+        >
           {weakTopics.length === 0 ? (
-            <div className="text-center py-8 text-xs text-slate-500 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <AlertTriangle className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <div className="font-semibold text-slate-700">No weak topics identified yet</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">Complete mock sessions to identify areas for improvement.</div>
+            <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg bg-slate-50/70">
+              {totalCompleted === 0
+                ? 'Complete mock interviews to identify topics needing additional review.'
+                : 'No topics currently below the 70% threshold.'}
             </div>
           ) : (
             <div className="space-y-3">
               {weakTopics.map((topic, idx) => (
                 <div
                   key={idx}
-                  className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-amber-50/40 hover:border-amber-200 transition-colors space-y-2"
+                  className="p-3.5 rounded-lg border border-amber-200 bg-amber-50/60 space-y-2"
                 >
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span className="text-slate-800">{topic.name}</span>
-                    <span className="text-amber-700 bg-amber-100 px-2 py-0.5 rounded-md font-mono">
-                      {topic.score}%
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs sm:text-sm font-semibold text-slate-900 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                      {topic}
                     </span>
+                    <Badge variant="amber" size="sm">
+                      Below 70%
+                    </Badge>
                   </div>
-                  <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-amber-500 rounded-full"
-                      style={{ width: `${topic.score}%` }}
-                    />
-                  </div>
-                  <div className="p-2 rounded-lg bg-white border border-slate-200/80 text-[11px] text-slate-600">
-                    <span className="font-semibold text-slate-800">Recommendation: </span>
-                    {topic.action}
-                  </div>
+                  <p className="text-xs text-slate-700 flex items-start gap-1.5 leading-relaxed">
+                    <Target className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
+                    <span>
+                      Revisit past evaluation model answers for {topic} and schedule a focused practice round.
+                    </span>
+                  </p>
                 </div>
               ))}
+
+              <div className="pt-1 flex justify-end">
+                <Link to="/resources">
+                  <Button variant="secondary" size="sm">
+                    Browse Study Resources
+                  </Button>
+                </Link>
+              </div>
             </div>
           )}
-        </div>
+        </Card>
       </div>
     </div>
   );

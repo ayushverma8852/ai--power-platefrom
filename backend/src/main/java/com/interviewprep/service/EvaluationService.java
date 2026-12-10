@@ -2,6 +2,7 @@ package com.interviewprep.service;
 
 import com.interviewprep.dto.EvaluationResultDto;
 import com.interviewprep.dto.QuestionEvaluationDto;
+import com.interviewprep.dto.ai.AiBatchEvaluationItemDto;
 import com.interviewprep.dto.ai.AiEvaluationResponse;
 import com.interviewprep.entity.Evaluation;
 import com.interviewprep.entity.Interview;
@@ -83,10 +84,13 @@ public class EvaluationService {
 
         List<InterviewAnswer> pendingAnswersToSave = new ArrayList<>();
         List<Evaluation> evaluationsToSave = new ArrayList<>();
+        List<InterviewQuestion> pendingQuestions = new ArrayList<>();
+        List<InterviewAnswer> pendingAnswers = new ArrayList<>();
+        List<AiBatchEvaluationItemDto> batchItems = new ArrayList<>();
         int totalScoreAccumulator = 0;
         int evaluatedCount = 0;
 
-        // Perform all external AI calls OUTSIDE any open database transaction
+        // Collect all unevaluated questions first without holding an open DB transaction
         for (InterviewQuestion question : questions) {
             Evaluation existingEval = existingByQuestionId.get(question.getId());
             if (existingEval != null) {
@@ -107,41 +111,87 @@ public class EvaluationService {
                 isNewFallback = true;
             }
 
+            if (isNewFallback) {
+                pendingAnswersToSave.add(answer);
+            }
+
             List<String> concepts = question.getExpectedConcepts() != null && !question.getExpectedConcepts().isBlank()
                 ? Arrays.asList(question.getExpectedConcepts().split(","))
                 : Collections.emptyList();
 
-            AiEvaluationResponse aiRes = aiServiceClient.evaluateAnswer(
+            pendingQuestions.add(question);
+            pendingAnswers.add(answer);
+            batchItems.add(new AiBatchEvaluationItemDto(
+                question.getId() != null ? String.valueOf(question.getId()) : null,
                 question.getQuestionText(),
                 concepts,
                 answer.getStudentAnswer(),
+                question.getDifficulty() != null ? question.getDifficulty() : interview.getDifficulty()
+            ));
+        }
+
+        // Execute external AI evaluation outside any DB transaction:
+        // Use a single batched AI request when 2+ answers need evaluation (5 answers -> 1 Groq call).
+        List<AiEvaluationResponse> aiResponses = new ArrayList<>();
+        if (pendingQuestions.size() == 1) {
+            AiBatchEvaluationItemDto singleItem = batchItems.get(0);
+            aiResponses.add(aiServiceClient.evaluateAnswer(
+                singleItem.getQuestion(),
+                singleItem.getExpectedConcepts(),
+                singleItem.getStudentAnswer(),
                 interview.getTechnology()
+            ));
+        } else if (pendingQuestions.size() > 1) {
+            List<AiEvaluationResponse> batchResults = aiServiceClient.evaluateBatch(
+                interview.getTechnology(),
+                interview.getDifficulty(),
+                batchItems
             );
+            if (batchResults == null || batchResults.size() != pendingQuestions.size()) {
+                throw new com.interviewprep.exception.AiServiceException(
+                    "AI batch evaluation returned incomplete results for interview id: " + interview.getId()
+                );
+            }
+            aiResponses.addAll(batchResults);
+        }
+
+        for (int i = 0; i < pendingQuestions.size(); i++) {
+            InterviewQuestion question = pendingQuestions.get(i);
+            InterviewAnswer answer = pendingAnswers.get(i);
+            AiEvaluationResponse aiRes = aiResponses.get(i);
 
             if (aiRes == null || aiRes.getScore() == null) {
                 throw new IllegalStateException("AI evaluation failed or returned null score for question id: " + question.getId());
             }
-
-            if (isNewFallback) {
-                pendingAnswersToSave.add(answer);
+            if (aiRes.getScore() < 0 || aiRes.getScore() > 100) {
+                throw new com.interviewprep.exception.AiServiceException(
+                    "AI evaluation returned an out-of-range score (" + aiRes.getScore() + ") for question id: " + question.getId()
+                );
             }
+
+            int correctness = clampPercent(aiRes.getCorrectness());
+            int relevance = clampPercent(aiRes.getRelevance());
+            int completeness = clampPercent(aiRes.getCompleteness());
+            String modelAnswer = (aiRes.getModelAnswer() != null && !aiRes.getModelAnswer().isBlank())
+                ? aiRes.getModelAnswer().trim()
+                : question.getSampleIdealAnswer();
 
             Evaluation evaluation = new Evaluation();
             evaluation.setInterview(interview);
             evaluation.setQuestion(question);
             evaluation.setAnswer(answer);
             evaluation.setScore(aiRes.getScore());
-            evaluation.setCorrectness(aiRes.getCorrectness() != null ? aiRes.getCorrectness() : 0);
-            evaluation.setRelevance(aiRes.getRelevance() != null ? aiRes.getRelevance() : 0);
-            evaluation.setCompleteness(aiRes.getCompleteness() != null ? aiRes.getCompleteness() : 0);
+            evaluation.setCorrectness(correctness);
+            evaluation.setRelevance(relevance);
+            evaluation.setCompleteness(completeness);
             evaluation.setStrengths(aiRes.getStrengths() != null ? String.join("||", aiRes.getStrengths()) : "");
             evaluation.setWeaknesses(aiRes.getWeaknesses() != null ? String.join("||", aiRes.getWeaknesses()) : "");
             evaluation.setImprovementSuggestions(aiRes.getImprovementSuggestions() != null ? String.join("||", aiRes.getImprovementSuggestions()) : "");
             evaluation.setMatchedConcepts(aiRes.getMatchedConcepts() != null ? String.join(",", aiRes.getMatchedConcepts()) : "");
             evaluation.setMissedConcepts(aiRes.getMissedConcepts() != null ? String.join(",", aiRes.getMissedConcepts()) : "");
-            evaluation.setModelAnswer(aiRes.getModelAnswer() != null ? aiRes.getModelAnswer() : question.getSampleIdealAnswer());
+            evaluation.setModelAnswer(modelAnswer);
             evaluation.setExplanation(aiRes.getExplanation() != null ? aiRes.getExplanation() : "");
-            evaluation.setAiProvider(aiRes.getProvider());
+            evaluation.setAiProvider(aiRes.getProvider() != null ? aiRes.getProvider() : "groq");
 
             evaluationsToSave.add(evaluation);
             totalScoreAccumulator += aiRes.getScore();
@@ -179,7 +229,7 @@ public class EvaluationService {
             throw new AccessDeniedException("Unauthorized access to interview results.");
         }
 
-        List<Evaluation> evaluations = evaluationRepository.findByInterviewId(interviewId);
+        List<Evaluation> evaluations = evaluationRepository.findByInterviewIdOrderByQuestionQuestionOrderAsc(interviewId);
         EvaluationResultDto dto = new EvaluationResultDto();
         dto.setInterviewId(interview.getId());
         dto.setTechnology(interview.getTechnology());
@@ -242,5 +292,10 @@ public class EvaluationService {
         dto.setRecommendedTopics(new ArrayList<>(topics));
 
         return dto;
+    }
+
+    private int clampPercent(Integer value) {
+        if (value == null) return 0;
+        return Math.max(0, Math.min(100, value));
     }
 }

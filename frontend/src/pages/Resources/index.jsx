@@ -1,98 +1,341 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
-  FileText,
-  PlayCircle,
-  Star,
   ExternalLink,
-  Code2,
-  CheckCircle,
-  Sparkles
+  Search,
+  Play,
+  RotateCcw,
 } from 'lucide-react';
+import PageHeader from '../../components/common/PageHeader';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
+import Button from '../../components/common/Button';
+import EmptyState from '../../components/common/EmptyState';
+import FormInput from '../../components/common/FormInput';
+
+const CATEGORIES = [
+  'All',
+  'Java',
+  'Python',
+  'JavaScript',
+  'React',
+  'SQL',
+  'DSA & System Design',
+  'Behavioral / HR',
+];
+
+const RESOURCES_CATALOG = [
+  {
+    id: 'java-learn',
+    category: 'Java',
+    practiceTech: 'Java',
+    title: 'Dev.java — Official Java Language & Platform Guides',
+    source: 'Oracle / Dev.java',
+    level: 'Beginner to Intermediate',
+    description:
+      'Official tutorials covering OOP principles, records, generics, lambdas, and modern Java platform features.',
+    url: 'https://dev.java/learn/',
+  },
+  {
+    id: 'java-collections',
+    category: 'Java',
+    practiceTech: 'Java',
+    title: 'Java Collections Framework Tutorial',
+    source: 'Oracle Java Docs',
+    level: 'Intermediate',
+    description:
+      'Detailed documentation on List, Set, Map implementations, HashMap internals, and concurrency utilities.',
+    url: 'https://docs.oracle.com/javase/tutorial/collections/',
+  },
+  {
+    id: 'spring-guides',
+    category: 'Java',
+    practiceTech: 'Java',
+    title: 'Spring Boot Official Getting Started Guides',
+    source: 'Spring.io',
+    level: 'Intermediate',
+    description:
+      'Practical guides for building REST APIs, Spring Security, and JPA persistence layers.',
+    url: 'https://spring.io/guides',
+  },
+  {
+    id: 'python-tutorial',
+    category: 'Python',
+    practiceTech: 'Python',
+    title: 'Official Python 3 Documentation & Tutorial',
+    source: 'Python.org',
+    level: 'Beginner to Intermediate',
+    description:
+      'Core language reference covering data structures, comprehensions, decorators, and generators.',
+    url: 'https://docs.python.org/3/tutorial/',
+  },
+  {
+    id: 'python-asyncio',
+    category: 'Python',
+    practiceTech: 'Python',
+    title: 'Python Asyncio & Concurrency Documentation',
+    source: 'Python.org',
+    level: 'Advanced',
+    description:
+      'Reference on coroutines, event loops, tasks, and synchronization primitives in Python.',
+    url: 'https://docs.python.org/3/library/asyncio.html',
+  },
+  {
+    id: 'js-mdn-guide',
+    category: 'JavaScript',
+    practiceTech: 'JavaScript',
+    title: 'MDN JavaScript Guide',
+    source: 'MDN Web Docs',
+    level: 'Beginner to Intermediate',
+    description:
+      'Authoritative reference on closures, prototypes, promises, async/await, and ES modules.',
+    url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide',
+  },
+  {
+    id: 'js-event-loop',
+    category: 'JavaScript',
+    practiceTech: 'JavaScript',
+    title: 'JavaScript Concurrency Model & Event Loop',
+    source: 'MDN Web Docs',
+    level: 'Intermediate',
+    description:
+      'Clear explanation of the call stack, microtask queue, macrotasks, and non-blocking execution.',
+    url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop',
+  },
+  {
+    id: 'react-learn',
+    category: 'React',
+    practiceTech: 'React',
+    title: 'React Official Learning Documentation',
+    source: 'react.dev',
+    level: 'Beginner to Intermediate',
+    description:
+      'Modern component patterns, state management, rendering lifecycle, and effect synchronization.',
+    url: 'https://react.dev/learn',
+  },
+  {
+    id: 'react-hooks',
+    category: 'React',
+    practiceTech: 'React',
+    title: 'Built-in React Hooks API Reference',
+    source: 'react.dev',
+    level: 'Intermediate',
+    description:
+      'Reference for useState, useEffect, useMemo, useCallback, useRef, and custom hook patterns.',
+    url: 'https://react.dev/reference/react/hooks',
+  },
+  {
+    id: 'sql-postgres',
+    category: 'SQL',
+    practiceTech: 'SQL',
+    title: 'PostgreSQL SQL Language Tutorial',
+    source: 'PostgreSQL Docs',
+    level: 'Beginner to Intermediate',
+    description:
+      'Foundational guide to relational schemas, joins, aggregations, views, and transactions.',
+    url: 'https://www.postgresql.org/docs/current/tutorial.html',
+  },
+  {
+    id: 'sql-mysql-indexes',
+    category: 'SQL',
+    practiceTech: 'SQL',
+    title: 'MySQL Optimization & Indexing Guide',
+    source: 'MySQL 8.0 Reference Manual',
+    level: 'Advanced',
+    description:
+      'Official guide to B-Tree indexes, composite index ordering, EXPLAIN plans, and query tuning.',
+    url: 'https://dev.mysql.com/doc/refman/8.0/en/optimization-indexes.html',
+  },
+  {
+    id: 'dsa-neetcode',
+    category: 'DSA & System Design',
+    practiceTech: 'Java',
+    title: 'NeetCode Curated Algorithm Roadmap',
+    source: 'NeetCode.io',
+    level: 'Intermediate to Advanced',
+    description:
+      'Structured problem sets across arrays, trees, graphs, sliding window, and dynamic programming.',
+    url: 'https://neetcode.io/practice',
+  },
+  {
+    id: 'tech-interview-handbook',
+    category: 'DSA & System Design',
+    practiceTech: 'Java',
+    title: 'Tech Interview Handbook',
+    source: 'Tech Interview Handbook',
+    level: 'All Levels',
+    description:
+      'Open-source guide covering coding interview cheatsheets, complexity analysis, and resume tips.',
+    url: 'https://www.techinterviewhandbook.org/',
+  },
+  {
+    id: 'behavioral-star',
+    category: 'Behavioral / HR',
+    practiceTech: 'Java',
+    title: 'Behavioral Interview Preparation & STAR Guide',
+    source: 'Tech Interview Handbook',
+    level: 'All Levels',
+    description:
+      'Structured guidance on framing conflict resolution, ownership, and project trade-offs using STAR.',
+    url: 'https://www.techinterviewhandbook.org/behavioral-interview/',
+  },
+];
 
 export default function Resources() {
-  const dsaTopics = [
-    { title: 'Binary Trees & Traversals', difficulty: 'Medium', questions: 12 },
-    { title: 'Dynamic Programming Patterns', difficulty: 'Hard', questions: 18 },
-    { title: 'Graph BFS & DFS Implementations', difficulty: 'Medium', questions: 15 },
-    { title: 'Two Pointers & Sliding Window', difficulty: 'Easy', questions: 10 }
-  ];
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialCategory = CATEGORIES.includes(searchParams.get('category'))
+    ? searchParams.get('category')
+    : 'All';
 
-  const interviewGuides = [
-    { title: 'Top 50 Java & Spring Boot Interview Questions (2026 Edition)', readTime: '15 min read' },
-    { title: 'Mastering the STAR Method for Behavioral Rounds', readTime: '8 min read' },
-    { title: 'System Design Basics: Scalability, Caching & Load Balancing', readTime: '20 min read' },
-    { title: 'Resume Checklist for Pre-Final Year Campus Placements', readTime: '5 min read' }
-  ];
+  const [selectedCategory, setSelectedCategory] = useState(initialCategory);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    const paramCat = searchParams.get('category');
+    if (paramCat && CATEGORIES.includes(paramCat)) {
+      setSelectedCategory(paramCat);
+    }
+  }, [searchParams]);
+
+  const handleCategoryChange = (cat) => {
+    setSelectedCategory(cat);
+    if (cat === 'All') {
+      setSearchParams({});
+    } else {
+      setSearchParams({ category: cat });
+    }
+  };
+
+  const filteredResources = RESOURCES_CATALOG.filter((item) => {
+    const matchesCat = selectedCategory === 'All' || item.category === selectedCategory;
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      item.title.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q) ||
+      item.category.toLowerCase().includes(q) ||
+      item.source.toLowerCase().includes(q);
+    return matchesCat && matchesSearch;
+  });
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Header */}
-      <div className="pb-4 border-b border-slate-200/80">
-        <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-          <BookOpen className="w-6 h-6 text-[#2563eb]" />
-          Study Resources & Preparation Hub
-        </h2>
-        <p className="text-sm text-slate-500 mt-1">
-          Handpicked practice sheets, video lectures, and cheat sheets to prepare for your tech interviews.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Study Resources"
+        description="Verified official documentation and interview preparation references organized by technology."
+        actions={
+          <Link to="/start-interview">
+            <Button variant="primary" size="sm" icon={Play}>
+              Start Practice Interview
+            </Button>
+          </Link>
+        }
+      />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* DSA Practice Section */}
-        <Card title="DSA Practice Track" subtitle="Key algorithmic concepts often asked in screening rounds">
-          <div className="space-y-3">
-            {dsaTopics.map((item, idx) => (
-              <div
-                key={idx}
-                className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-200 flex items-center justify-between transition-colors"
+      {/* Category Tabs & Search */}
+      <Card bodyClassName="p-4 space-y-3.5">
+        <FormInput
+          type="text"
+          icon={Search}
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search documentation, topics, or sources..."
+          aria-label="Search study resources"
+        />
+
+        <div className="flex flex-wrap gap-1.5">
+          {CATEGORIES.map((category) => {
+            const isActive = selectedCategory === category;
+            return (
+              <button
+                key={category}
+                type="button"
+                onClick={() => handleCategoryChange(category)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-blue-100/70 text-[#2563eb] flex items-center justify-center font-bold text-xs">
-                    <Code2 className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-900">{item.title}</h4>
-                    <span className="text-[11px] text-slate-500">{item.questions} Practice Problems</span>
-                  </div>
+                {category}
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* Resources Grid or Empty State */}
+      {filteredResources.length === 0 ? (
+        <EmptyState
+          icon={BookOpen}
+          title="No matching resources found"
+          description="Try clearing your search query or selecting another technology category."
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={RotateCcw}
+              onClick={() => {
+                setSearchQuery('');
+                handleCategoryChange('All');
+              }}
+            >
+              Reset Filters
+            </Button>
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filteredResources.map((resource) => (
+            <div
+              key={resource.id}
+              className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between gap-4 hover:border-slate-300 transition-colors"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant="brand" size="sm">
+                    {resource.category}
+                  </Badge>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    {resource.level}
+                  </span>
                 </div>
 
-                <Badge
-                  variant={item.difficulty === 'Easy' ? 'emerald' : item.difficulty === 'Hard' ? 'rose' : 'brand'}
-                  size="sm"
-                >
-                  {item.difficulty}
-                </Badge>
+                <h2 className="text-sm sm:text-base font-semibold text-slate-900 leading-snug">
+                  {resource.title}
+                </h2>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {resource.description}
+                </p>
               </div>
-            ))}
-          </div>
-        </Card>
 
-        {/* Interview Tips & Guides */}
-        <Card title="Interview Guides & Cheat Sheets" subtitle="Practical insights from campus placement drives">
-          <div className="space-y-3">
-            {interviewGuides.map((guide, idx) => (
-              <div
-                key={idx}
-                className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-200 flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-purple-100/70 text-purple-600 flex items-center justify-center font-bold text-xs">
-                    <FileText className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-900">{guide.title}</h4>
-                    <span className="text-[11px] text-slate-500">{guide.readTime}</span>
-                  </div>
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                <span className="text-[11px] font-medium text-slate-500">
+                  Source: {resource.source}
+                </span>
+                <div className="flex items-center gap-3 shrink-0">
+                  <Link
+                    to={`/start-interview?tech=${encodeURIComponent(resource.practiceTech)}`}
+                    className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline"
+                  >
+                    Practice
+                  </Link>
+                  <a
+                    href={resource.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline"
+                  >
+                    <span>Open Guide</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
                 </div>
-                <ExternalLink className="w-4 h-4 text-slate-400" />
               </div>
-            ))}
-          </div>
-        </Card>
-      </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -3,6 +3,27 @@ import { authService } from '../services/authService';
 
 const AuthContext = createContext(null);
 
+function getPreferredTechStorageKey(rawUser) {
+  const keyId = rawUser?.id || rawUser?.email || rawUser?.username;
+  return keyId ? `interviewprep_preferred_tech_${keyId}` : null;
+}
+
+function loadPreferredTech(rawUser) {
+  if (Array.isArray(rawUser?.preferredTech)) return rawUser.preferredTech;
+  const storageKey = getPreferredTechStorageKey(rawUser);
+  if (!storageKey) return [];
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore invalid local storage JSON
+  }
+  return [];
+}
+
 function formatUserData(rawUser) {
   if (!rawUser) return null;
   const name = rawUser.fullName || rawUser.name || rawUser.username || 'User';
@@ -25,7 +46,7 @@ function formatUserData(rawUser) {
     degree: rawUser.degree || '',
     graduationYear: rawUser.graduationYear || '',
     bio: rawUser.bio || '',
-    preferredTech: rawUser.preferredTech || ['Java', 'Python', 'JavaScript', 'React', 'SQL']
+    preferredTech: loadPreferredTech(rawUser)
   };
 }
 
@@ -119,6 +140,11 @@ export function AuthProvider({ children }) {
 
   const loginAsDemo = async () => {
     setAuthError('');
+    if (!import.meta.env.DEV) {
+      const msg = 'Demo sign-in is disabled outside local development.';
+      setAuthError(msg);
+      throw new Error(msg);
+    }
     try {
       const res = await authService.login('demo@interviewprep.ai', 'DemoPass123!');
       if (res.user) {
@@ -187,11 +213,23 @@ export function AuthProvider({ children }) {
         graduationYear: updatedFields.graduationYear,
         bio: updatedFields.bio
       });
-      setUser(prev => formatUserData({
-        ...prev,
-        ...(res || {}),
-        preferredTech: updatedFields.preferredTech || prev?.preferredTech
-      }));
+      setUser(prev => {
+        const nextPreferredTech = updatedFields.preferredTech ?? prev?.preferredTech ?? [];
+        const merged = {
+          ...prev,
+          ...(res || {}),
+          preferredTech: nextPreferredTech
+        };
+        const storageKey = getPreferredTechStorageKey(merged);
+        if (storageKey) {
+          try {
+            localStorage.setItem(storageKey, JSON.stringify(nextPreferredTech));
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return formatUserData(merged);
+      });
       return true;
     } catch (err) {
       console.error('Update profile error:', err);

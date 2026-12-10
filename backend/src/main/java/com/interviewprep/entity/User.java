@@ -1,5 +1,6 @@
 package com.interviewprep.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
@@ -17,6 +18,7 @@ public class User {
     @Column(nullable = false, unique = true, length = 150)
     private String email;
 
+    @JsonIgnore
     @Column(nullable = false, length = 255)
     private String password;
 
@@ -25,6 +27,9 @@ public class User {
 
     @Column(nullable = false, length = 50)
     private String role = "ROLE_USER";
+
+    @Column(nullable = false)
+    private Boolean enabled = true;
 
     @Column(name = "target_role", length = 120)
     private String targetRole;
@@ -89,6 +94,9 @@ public class User {
 
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
+
+    public Boolean getEnabled() { return enabled; }
+    public void setEnabled(Boolean enabled) { this.enabled = enabled; }
 
     public String getTargetRole() { return targetRole; }
     public void setTargetRole(String targetRole) { this.targetRole = targetRole; }

@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config.settings import settings
-from app.routes import health_router, questions_router, evaluation_router
+from app.routes import health_router, questions_router, evaluation_router, recommendations_router
 
 # Configure logging
 logging.basicConfig(
@@ -41,10 +41,16 @@ async def lifespan(app: FastAPI):
     logger.info("InterviewPrep AI Microservice Shutting Down...")
 
 
+is_production = (settings.ENVIRONMENT or "").lower().strip() == "production"
+expose_docs = settings.DEBUG or not is_production
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="Dedicated AI Microservice for InterviewPrep AI: Questions Generation and Technical Evaluation Engine",
+    docs_url="/docs" if expose_docs else None,
+    redoc_url="/redoc" if expose_docs else None,
+    openapi_url="/openapi.json" if expose_docs else None,
     lifespan=lifespan
 )
 
@@ -53,14 +59,15 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "Accept", "X-Requested-With"],
 )
 
 # Include API Routers
 app.include_router(health_router)
 app.include_router(questions_router)
 app.include_router(evaluation_router)
+app.include_router(recommendations_router)
 
 
 @app.get("/")

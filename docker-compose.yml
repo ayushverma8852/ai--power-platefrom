@@ -13,7 +13,6 @@ services:
       - "${DB_PORT_FORWARD:-3306}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/schema.sql
     networks:
       - interviewprep-network
     healthcheck:

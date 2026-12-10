@@ -4,15 +4,20 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 public class CreateInterviewRequest {
     @NotBlank(message = "Technology is required (e.g. Java, Python, React, SQL)")
+    @Size(max = 50, message = "Technology must be at most 50 characters")
     private String technology;
 
     @NotBlank(message = "Difficulty is required (Beginner, Intermediate, Advanced)")
+    @Pattern(regexp = "(?i)^(Beginner|Intermediate|Advanced)$", message = "Difficulty must be Beginner, Intermediate, or Advanced")
     private String difficulty;
 
     @NotBlank(message = "Interview type is required (Technical, HR, Mixed)")
+    @Pattern(regexp = "(?i)^(Technical|HR|Mixed)$", message = "Interview type must be Technical, HR, or Mixed")
     private String interviewType;
 
     @NotNull(message = "Number of questions is required")

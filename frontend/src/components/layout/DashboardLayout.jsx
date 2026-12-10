@@ -7,17 +7,13 @@ export default function DashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] flex">
-      {/* Sidebar navigation */}
+    <div className="min-h-screen bg-[#F4F6F9] flex text-slate-900">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
-      {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
-        {/* Sticky Top Navbar */}
-        <TopNavbar onMenuToggle={() => setSidebarOpen(!sidebarOpen)} />
+        <TopNavbar onMenuToggle={() => setSidebarOpen((prev) => !prev)} />
 
-        {/* Page View Body */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-7 max-w-7xl w-full mx-auto">
+        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>
