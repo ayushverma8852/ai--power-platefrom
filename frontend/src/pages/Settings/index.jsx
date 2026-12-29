@@ -108,7 +108,7 @@ export default function Settings() {
           >
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="p-3.5 rounded-2xl bg-[#EFE3CE]/35 border border-[#202A44]/10">
                   <span className="text-slate-500 block">Connection State</span>
                   <span className="font-semibold text-slate-900 mt-0.5 inline-flex items-center gap-1.5">
                     {isTesting ? (
@@ -132,14 +132,14 @@ export default function Settings() {
                   </span>
                 </div>
 
-                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="p-3.5 rounded-2xl bg-[#EFE3CE]/35 border border-[#202A44]/10">
                   <span className="text-slate-500 block">AI Provider</span>
                   <span className="font-semibold text-slate-900 mt-0.5 block capitalize">
                     {aiStatus?.provider || 'Groq'}
                   </span>
                 </div>
 
-                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="p-3.5 rounded-2xl bg-[#EFE3CE]/35 border border-[#202A44]/10">
                   <span className="text-slate-500 block">Configured Model</span>
                   <span className="font-mono text-[11px] font-semibold text-slate-900 mt-0.5 block break-all">
                     {aiStatus?.model || 'Not reported'}
@@ -186,9 +186,9 @@ export default function Settings() {
             subtitle="Client-side preferences stored in this browser"
           >
             <form onSubmit={handleSavePrefs} className="space-y-3 text-xs">
-              <label className="flex items-center justify-between p-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
+              <label className="flex items-center justify-between p-3.5 rounded-2xl border border-[#202A44]/15 hover:bg-[#EFE3CE]/25 cursor-pointer transition-colors">
                 <div>
-                  <div className="font-semibold text-slate-900">Show Session Elapsed Timer</div>
+                  <div className="font-semibold text-[#202A44]">Show Session Elapsed Timer</div>
                   <div className="text-slate-500 mt-0.5">
                     Display the elapsed session clock during active interviews.
                   </div>
@@ -199,13 +199,13 @@ export default function Settings() {
                   onChange={(e) =>
                     setPrefs({ ...prefs, showTimerByDefault: e.target.checked })
                   }
-                  className="w-4 h-4 text-blue-700 rounded border-slate-300 focus:ring-blue-600 cursor-pointer"
+                  className="w-4 h-4 accent-[#202A44] rounded border-slate-300 cursor-pointer"
                 />
               </label>
 
-              <label className="flex items-center justify-between p-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
+              <label className="flex items-center justify-between p-3.5 rounded-2xl border border-[#202A44]/15 hover:bg-[#EFE3CE]/25 cursor-pointer transition-colors">
                 <div>
-                  <div className="font-semibold text-slate-900">Allow Preparation Hints</div>
+                  <div className="font-semibold text-[#202A44]">Allow Preparation Hints</div>
                   <div className="text-slate-500 mt-0.5">
                     Enable the hint toggle on interview questions when hints are available.
                   </div>
@@ -216,13 +216,13 @@ export default function Settings() {
                   onChange={(e) =>
                     setPrefs({ ...prefs, showHintsToggle: e.target.checked })
                   }
-                  className="w-4 h-4 text-blue-700 rounded border-slate-300 focus:ring-blue-600 cursor-pointer"
+                  className="w-4 h-4 accent-[#202A44] rounded border-slate-300 cursor-pointer"
                 />
               </label>
 
-              <label className="flex items-center justify-between p-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
+              <label className="flex items-center justify-between p-3.5 rounded-2xl border border-[#202A44]/15 hover:bg-[#EFE3CE]/25 cursor-pointer transition-colors">
                 <div>
-                  <div className="font-semibold text-slate-900">Submission Confirmation Prompt</div>
+                  <div className="font-semibold text-[#202A44]">Submission Confirmation Prompt</div>
                   <div className="text-slate-500 mt-0.5">
                     Review answered vs. unanswered question count before triggering evaluation.
                   </div>
@@ -233,7 +233,7 @@ export default function Settings() {
                   onChange={(e) =>
                     setPrefs({ ...prefs, confirmBeforeSubmit: e.target.checked })
                   }
-                  className="w-4 h-4 text-blue-700 rounded border-slate-300 focus:ring-blue-600 cursor-pointer"
+                  className="w-4 h-4 accent-[#202A44] rounded border-slate-300 cursor-pointer"
                 />
               </label>
 

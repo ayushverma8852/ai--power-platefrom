@@ -32,20 +32,20 @@ export default function Modal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
       <div
-        className="fixed inset-0 bg-slate-900/50 transition-opacity"
+        className="fixed inset-0 bg-[#0F172A]/60 backdrop-blur-[2px] transition-opacity"
         onClick={onClose}
       />
 
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative w-full ${maxWidth} bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden z-10`}
+        className={`relative w-full ${maxWidth} bg-white rounded-3xl border border-[#202A44]/15 shadow-2xl overflow-hidden z-10`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-100">
+        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-slate-100">
           <div>
             {title && (
-              <h3 className="text-base font-semibold text-slate-900">{title}</h3>
+              <h3 className="text-base font-semibold text-[#202A44]">{title}</h3>
             )}
             {description && (
               <p className="text-xs text-slate-500 mt-0.5">{description}</p>

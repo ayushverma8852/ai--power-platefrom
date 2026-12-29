@@ -252,10 +252,10 @@ export default function Resources() {
                 key={category}
                 type="button"
                 onClick={() => handleCategoryChange(category)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
                   isActive
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    ? 'bg-[#202A44] text-[#EFE3CE] shadow-sm'
+                    : 'bg-[#EFE3CE]/60 text-[#202A44] hover:bg-[#EFE3CE]'
                 }`}
               >
                 {category}
@@ -290,7 +290,7 @@ export default function Resources() {
           {filteredResources.map((resource) => (
             <div
               key={resource.id}
-              className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between gap-4 hover:border-slate-300 transition-colors"
+              className="bg-white/95 rounded-3xl border border-[#202A44]/[0.07] shadow-[0_10px_28px_-16px_rgba(32,42,68,0.14)] p-5 flex flex-col justify-between gap-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-[#202A44]/25 hover:shadow-[0_18px_38px_-16px_rgba(32,42,68,0.24)]"
             >
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -325,7 +325,7 @@ export default function Resources() {
                     href={resource.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#202A44] hover:underline"
                   >
                     <span>Open Guide</span>
                     <ExternalLink className="w-3.5 h-3.5" />

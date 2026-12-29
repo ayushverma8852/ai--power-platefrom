@@ -1,9 +1,9 @@
 import React from 'react';
 
 const colorThemes = {
-  brand: 'bg-blue-700',
-  indigo: 'bg-blue-700',
-  navy: 'bg-slate-900',
+  brand: 'bg-[#202A44]',
+  indigo: 'bg-[#202A44]',
+  navy: 'bg-[#202A44]',
   emerald: 'bg-emerald-600',
   amber: 'bg-amber-600',
   rose: 'bg-rose-600',

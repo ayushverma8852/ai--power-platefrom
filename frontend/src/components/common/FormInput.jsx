@@ -20,7 +20,7 @@ export default function FormInput({
       {label && (
         <label
           htmlFor={inputId}
-          className="block text-xs font-medium text-slate-700 mb-1.5"
+          className="block text-xs font-semibold text-[#202A44]/85 mb-1.5"
         >
           {label}
         </label>
@@ -31,10 +31,10 @@ export default function FormInput({
         )}
         <input
           id={inputId}
-          className={`w-full ${paddingLeft} ${paddingRight} py-2 rounded-lg border bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 transition-colors ${
+          className={`w-full ${paddingLeft} ${paddingRight} py-2 rounded-lg border bg-white text-sm text-[#202A44] placeholder-slate-400 focus:outline-none focus:ring-2 transition-colors ${
             error
               ? 'border-rose-400 focus:border-rose-600 focus:ring-rose-100'
-              : 'border-slate-300 focus:border-blue-600 focus:ring-blue-100'
+              : 'border-[#202A44]/20 focus:border-[#202A44] focus:ring-[#202A44]/15'
           } ${inputClassName}`}
           {...props}
         />

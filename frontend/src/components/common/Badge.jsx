@@ -1,8 +1,8 @@
 import React from 'react';
 
 const variantStyles = {
-  brand: 'bg-blue-50 text-blue-800 border-blue-200',
-  navy: 'bg-slate-900 text-white border-slate-900',
+  brand: 'bg-[#EFE3CE]/80 text-[#202A44] border-[#202A44]/20',
+  navy: 'bg-[#202A44] text-[#EFE3CE] border-[#202A44]',
   emerald: 'bg-emerald-50 text-emerald-800 border-emerald-200',
   success: 'bg-emerald-50 text-emerald-800 border-emerald-200',
   amber: 'bg-amber-50 text-amber-800 border-amber-200',

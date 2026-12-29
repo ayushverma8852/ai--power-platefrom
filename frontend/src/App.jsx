@@ -76,6 +76,7 @@ export default function App() {
               <Route path="/start-interview" element={<StartInterview />} />
               <Route path="/interview-session" element={<InterviewSession />} />
               <Route path="/evaluation" element={<Evaluation />} />
+              <Route path="/evaluation/:id" element={<Evaluation />} />
               <Route path="/history" element={<History />} />
               <Route path="/attempts" element={<History />} />
               <Route path="/performance" element={<Performance />} />

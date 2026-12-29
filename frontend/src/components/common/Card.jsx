@@ -8,13 +8,15 @@ export default function Card({
   action,
   headerClassName = '',
   bodyClassName = '',
-  hoverEffect = false,
+  hoverEffect = true,
   ...props
 }) {
   return (
     <div
-      className={`bg-white rounded-xl border border-slate-200 ${
-        hoverEffect ? 'transition-colors duration-150 hover:border-slate-300' : ''
+      className={`relative bg-white/95 rounded-3xl border border-[#202A44]/[0.08] shadow-[0_10px_30px_-16px_rgba(32,42,68,0.14)] focus-within:z-30 ${
+        hoverEffect
+          ? 'transition-all duration-200 ease-out hover:z-20 hover:-translate-y-0.5 hover:border-[#202A44]/25 hover:shadow-[0_18px_38px_-16px_rgba(32,42,68,0.24)]'
+          : ''
       } ${className}`}
       {...props}
     >
@@ -24,7 +26,7 @@ export default function Card({
         >
           <div className="min-w-0">
             {title && (
-              <h3 className="text-sm sm:text-base font-semibold text-slate-900 tracking-tight">
+              <h3 className="text-sm sm:text-base font-semibold text-[#202A44] tracking-tight">
                 {title}
               </h3>
             )}

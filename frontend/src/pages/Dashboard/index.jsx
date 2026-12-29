@@ -172,7 +172,7 @@ export default function Dashboard() {
         return;
       }
       await fetchAndLoadEvaluation(item);
-      navigate('/evaluation');
+      navigate(`/evaluation/${item.id}`);
     } catch (err) {
       setActionError(err.message || 'Failed to open interview record.');
     }
@@ -182,20 +182,27 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
-      {/* Compact Personalized Welcome Header */}
-      <div className="bg-white rounded-xl border border-slate-200 px-5 py-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+      {/* Personalized Hero / Welcome Header with Navy Shade Dissolving Border */}
+      <section className="relative overflow-hidden rounded-[28px] border border-[#202A44]/35 bg-gradient-to-br from-[#FAF5EB]/95 via-[#F6ECDA]/85 to-[#EFE3CE]/70 px-6 py-7 sm:px-9 sm:py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5 shadow-[0_16px_38px_-18px_rgba(32,42,68,0.28)] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-[#202A44]/50 hover:shadow-[0_22px_46px_-18px_rgba(32,42,68,0.34)]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[28px] shadow-[inset_0_0_26px_8px_rgba(32,42,68,0.10)]"
+        />
+        <div className="relative z-10 space-y-1.5">
+          <span className="inline-flex items-center px-3 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wider bg-[#202A44] text-[#EFE3CE]">
+            Interview Workspace
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#202A44] tracking-tight">
             Welcome back, {firstName}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+          <p className="text-xs sm:text-sm text-[#202A44]/80 max-w-xl leading-relaxed">
             {user?.targetRole
               ? `Preparing for ${user.targetRole}${user?.experienceLevel ? ` • ${user.experienceLevel}` : ''}`
               : 'Track your interview progress, start a practice session, and review evaluations.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="relative z-10 flex flex-wrap items-center gap-2.5 shrink-0">
           {inProgressSession && (
             <Button
               variant="secondary"
@@ -205,13 +212,23 @@ export default function Dashboard() {
               Resume {inProgressSession.technology} Session
             </Button>
           )}
+          <Link to="/resources">
+            <Button variant="outline" size="sm" icon={BookOpen} className="rounded-xl">
+              Study Resources
+            </Button>
+          </Link>
           <Link to="/start-interview">
-            <Button variant="primary" size="sm" icon={Play}>
+            <Button
+              variant="navy"
+              size="sm"
+              icon={Play}
+              className="!bg-[#202A44] hover:!bg-[#161d31] !text-[#EFE3CE] rounded-xl"
+            >
               Start New Interview
             </Button>
           </Link>
         </div>
-      </div>
+      </section>
 
       {/* AI Configuration / Action Error Alerts */}
       {aiStatus && !aiStatus.success && (
@@ -233,7 +250,7 @@ export default function Dashboard() {
       {actionError && <AlertBanner variant="error" message={actionError} />}
 
       {/* 4 KPI Stat Cards (100% Backend Data) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <StatCard
           title="Interviews Completed"
           value={completedCount}
@@ -284,67 +301,84 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Quick Start Interview Panel */}
         <Card
-          className="lg:col-span-5 flex flex-col"
+          className="lg:col-span-6 flex flex-col"
+          bodyClassName="flex-1 flex flex-col"
           title="Quick Start Interview"
           subtitle="Configure and launch a practice session"
           action={
             <Link
               to="/start-interview"
-              className="text-xs font-medium text-blue-700 hover:underline inline-flex items-center gap-1"
+              className="text-xs font-semibold text-[#202A44] hover:underline inline-flex items-center gap-1"
             >
               <span>Full setup</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           }
         >
-          <form onSubmit={handleStartInterview} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <FormSelect
-                label="Technology"
-                value={tech}
-                onChange={(e) => setTech(e.target.value)}
-                options={[
-                  { value: 'Java', label: 'Java' },
-                  { value: 'Python', label: 'Python' },
-                  { value: 'JavaScript', label: 'JavaScript' },
-                  { value: 'React', label: 'React' },
-                  { value: 'SQL', label: 'SQL' },
-                ]}
-              />
+          <form onSubmit={handleStartInterview} className="flex-1 flex flex-col justify-between gap-5">
+            <div className="space-y-4">
+              <div>
+                <span className="block text-xs font-semibold text-[#202A44]/85 mb-2">
+                  Technology
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
+                  {['Java', 'Python', 'JavaScript', 'React', 'SQL'].map((itemTech) => {
+                    const active = tech === itemTech;
+                    return (
+                      <button
+                        key={itemTech}
+                        type="button"
+                        onClick={() => setTech(itemTech)}
+                        aria-pressed={active}
+                        className={`px-3 py-2 rounded-2xl text-xs font-semibold text-center whitespace-nowrap transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#202A44] text-[#EFE3CE] shadow-md'
+                            : 'bg-gradient-to-br from-[#FAF5EB] via-[#F6ECDA] to-[#EFE3CE]/80 text-[#202A44] shadow-[inset_0_0_12px_4px_#EFE3CE,0_4px_10px_-6px_rgba(32,42,68,0.16)] hover:bg-white/80'
+                        }`}
+                      >
+                        {itemTech}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-              <FormSelect
-                label="Difficulty"
-                value={difficulty}
-                onChange={(e) => setDifficulty(e.target.value)}
-                options={[
-                  { value: 'Beginner', label: 'Beginner' },
-                  { value: 'Intermediate', label: 'Intermediate' },
-                  { value: 'Advanced', label: 'Advanced' },
-                ]}
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-3">
+                <FormSelect
+                  label="Difficulty"
+                  value={difficulty}
+                  onChange={(e) => setDifficulty(e.target.value)}
+                  options={[
+                    { value: 'Beginner', label: 'Beginner' },
+                    { value: 'Intermediate', label: 'Intermediate' },
+                    { value: 'Advanced', label: 'Advanced' },
+                  ]}
+                />
 
-              <FormSelect
-                label="Questions"
-                value={questionCount}
-                onChange={(e) => setQuestionCount(Number(e.target.value))}
-                options={[
-                  { value: 3, label: '3 Questions (~10 min)' },
-                  { value: 5, label: '5 Questions (~15 min)' },
-                  { value: 10, label: '10 Questions (~30 min)' },
-                  { value: 15, label: '15 Questions (~45 min)' },
-                ]}
-              />
+                <FormSelect
+                  label="Questions"
+                  value={questionCount}
+                  onChange={(e) => setQuestionCount(Number(e.target.value))}
+                  options={[
+                    { value: 3, label: '3 Questions' },
+                    { value: 5, label: '5 Questions' },
+                    { value: 10, label: '10 Questions' },
+                    { value: 15, label: '15 Questions' },
+                  ]}
+                />
 
-              <FormSelect
-                label="Interview Type"
-                value={interviewType}
-                onChange={(e) => setInterviewType(e.target.value)}
-                options={[
-                  { value: 'Technical', label: 'Technical Round' },
-                  { value: 'HR', label: 'HR / Behavioral' },
-                  { value: 'Mixed', label: 'Mixed (Tech + HR)' },
-                ]}
-              />
+                <FormSelect
+                  label="Type"
+                  className="lg:col-span-2 xl:col-span-1"
+                  value={interviewType}
+                  onChange={(e) => setInterviewType(e.target.value)}
+                  options={[
+                    { value: 'Technical', label: 'Technical' },
+                    { value: 'HR', label: 'HR / Behavioral' },
+                    { value: 'Mixed', label: 'Mixed' },
+                  ]}
+                />
+              </div>
             </div>
 
             <Button
@@ -352,7 +386,7 @@ export default function Dashboard() {
               variant="primary"
               loading={isStarting}
               icon={Play}
-              className="w-full"
+              className="w-full rounded-2xl py-2.5"
             >
               {isStarting ? 'Generating Questions...' : 'Start Interview'}
             </Button>
@@ -361,13 +395,14 @@ export default function Dashboard() {
 
         {/* Performance Trend Chart */}
         <Card
-          className="lg:col-span-7 flex flex-col"
+          className="lg:col-span-6 flex flex-col"
+          bodyClassName="flex-1 flex flex-col"
           title="Performance Trend"
           subtitle="Score history across your completed interviews"
           action={
             <Link
               to="/performance"
-              className="text-xs font-medium text-blue-700 hover:underline inline-flex items-center gap-1"
+              className="text-xs font-semibold text-[#202A44] hover:underline inline-flex items-center gap-1"
             >
               <span>Full analytics</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -375,9 +410,9 @@ export default function Dashboard() {
           }
         >
           {trendData.length === 0 ? (
-            <div className="h-56 flex flex-col items-center justify-center text-center border border-dashed border-slate-200 rounded-lg bg-slate-50/70 p-6">
-              <TrendingUp className="w-6 h-6 text-slate-400 mb-2" />
-              <p className="text-sm font-medium text-slate-800">
+            <div className="flex-1 min-h-[230px] flex flex-col items-center justify-center text-center border border-dashed border-[#202A44]/20 rounded-2xl bg-[#EFE3CE]/25 p-6">
+              <TrendingUp className="w-6 h-6 text-[#202A44]/60 mb-2" />
+              <p className="text-sm font-medium text-[#202A44]">
                 No completed interviews yet
               </p>
               <p className="text-xs text-slate-500 mt-1 max-w-xs">
@@ -385,13 +420,13 @@ export default function Dashboard() {
               </p>
             </div>
           ) : (
-            <div className="h-56 w-full">
+            <div className="flex-1 min-h-[230px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={trendData} margin={{ top: 8, right: 16, left: -20, bottom: 0 }}>
                   <defs>
                     <linearGradient id="dashScoreFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#1D4ED8" stopOpacity={0.18} />
-                      <stop offset="95%" stopColor="#1D4ED8" stopOpacity={0.0} />
+                      <stop offset="5%" stopColor="#202A44" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#202A44" stopOpacity={0.0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
@@ -399,10 +434,10 @@ export default function Dashboard() {
                   <YAxis domain={[0, 100]} stroke="#64748B" fontSize={11} tickLine={false} />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: '#0F172A',
+                      backgroundColor: '#202A44',
                       border: 'none',
                       borderRadius: '8px',
-                      color: '#fff',
+                      color: '#EFE3CE',
                       fontSize: '12px',
                     }}
                     formatter={(value, _name, props) => [
@@ -413,11 +448,11 @@ export default function Dashboard() {
                   <Area
                     type="monotone"
                     dataKey="score"
-                    stroke="#1D4ED8"
-                    strokeWidth={2}
+                    stroke="#202A44"
+                    strokeWidth={2.5}
                     fill="url(#dashScoreFill)"
-                    dot={{ r: 3.5, fill: '#1D4ED8', stroke: '#fff', strokeWidth: 2 }}
-                    activeDot={{ r: 5, fill: '#1E3A8A' }}
+                    dot={{ r: 3.5, fill: '#202A44', stroke: '#EFE3CE', strokeWidth: 2 }}
+                    activeDot={{ r: 5.5, fill: '#202A44', stroke: '#EFE3CE', strokeWidth: 2 }}
                   />
                 </AreaChart>
               </ResponsiveContainer>
@@ -427,16 +462,16 @@ export default function Dashboard() {
       </div>
 
       {/* Bottom Row: Recent Interview Activity Table & Study Resources */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <Card
-          className="lg:col-span-7"
+          className="lg:col-span-7 flex flex-col"
           title="Recent Interview Activity"
           subtitle="Latest recorded interview sessions"
-          bodyClassName="p-0"
+          bodyClassName="p-0 flex-1 flex flex-col"
           action={
             <Link
               to="/history"
-              className="text-xs font-medium text-blue-700 hover:underline inline-flex items-center gap-1"
+              className="text-xs font-semibold text-[#202A44] hover:underline inline-flex items-center gap-1"
             >
               <span>View all</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -444,11 +479,11 @@ export default function Dashboard() {
           }
         >
           {isHistoryLoading && recentRecords.length === 0 ? (
-            <div className="p-8">
+            <div className="flex-1 flex items-center justify-center p-8">
               <LoadingSpinner label="Loading recent sessions..." />
             </div>
           ) : recentRecords.length === 0 ? (
-            <div className="p-6">
+            <div className="flex-1 flex items-center justify-center p-6">
               <EmptyState
                 icon={FileText}
                 title="No interview activity yet"
@@ -457,10 +492,10 @@ export default function Dashboard() {
               />
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto flex-1">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr className="border-b border-[#202A44]/10 bg-[#EFE3CE]/45 text-[11px] font-semibold uppercase tracking-wider text-[#202A44]/75">
                     <th className="py-3 px-5">Technology</th>
                     <th className="py-3 px-4">Type</th>
                     <th className="py-3 px-4">Date</th>
@@ -473,7 +508,7 @@ export default function Dashboard() {
                     const isCompleted = item.status === 'COMPLETED';
                     const scoreVal = item.score ?? item.overallScore ?? 0;
                     return (
-                      <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={item.id} className="hover:bg-[#EFE3CE]/25 transition-colors">
                         <td className="py-3 px-5 font-medium text-slate-900">
                           <div>{item.technology}</div>
                           <div className="text-[11px] text-slate-500 font-normal">
@@ -511,7 +546,7 @@ export default function Dashboard() {
                           <button
                             type="button"
                             onClick={() => handleOpenRecord(item)}
-                            className="text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline cursor-pointer"
+                            className="text-xs font-semibold text-[#202A44] hover:underline cursor-pointer"
                           >
                             {isCompleted ? 'View Report' : 'Resume'}
                           </button>
@@ -527,28 +562,29 @@ export default function Dashboard() {
 
         {/* Preparation Resources */}
         <Card
-          className="lg:col-span-5"
+          className="lg:col-span-5 flex flex-col"
+          bodyClassName="flex-1 flex flex-col justify-between"
           title="Preparation Resources"
           subtitle="Official documentation and topic guides"
           action={
             <Link
               to="/resources"
-              className="text-xs font-medium text-blue-700 hover:underline inline-flex items-center gap-1"
+              className="text-xs font-semibold text-[#202A44] hover:underline inline-flex items-center gap-1"
             >
               <span>All resources</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           }
         >
-          <div className="space-y-2.5">
+          <div className="space-y-3 my-auto">
             {RESOURCE_SHORTCUTS.map((res) => (
               <Link
                 key={res.category}
                 to={`/resources?category=${encodeURIComponent(res.category)}`}
-                className="flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 transition-colors group"
+                className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-[#202A44]/10 bg-[#FAF5EB]/55 hover:border-[#202A44]/30 hover:bg-white/75 transition-colors group"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 group-hover:bg-blue-50 group-hover:text-blue-700 flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#EFE3CE]/70 text-[#202A44] group-hover:bg-[#202A44] group-hover:text-[#EFE3CE] flex items-center justify-center shrink-0 transition-colors">
                     {res.category === 'SQL' ? (
                       <FileText className="w-4 h-4" />
                     ) : (
@@ -556,7 +592,7 @@ export default function Dashboard() {
                     )}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900 truncate">
+                    <div className="text-xs font-semibold text-[#202A44] truncate">
                       {res.title}
                     </div>
                     <div className="text-[11px] text-slate-500 truncate">
@@ -564,7 +600,7 @@ export default function Dashboard() {
                     </div>
                   </div>
                 </div>
-                <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-700 shrink-0" />
+                <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#202A44] shrink-0 transition-colors" />
               </Link>
             ))}
           </div>

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -22,14 +22,39 @@ import Button from '../../components/common/Button';
 import ProgressBar from '../../components/common/ProgressBar';
 import EmptyState from '../../components/common/EmptyState';
 import AlertBanner from '../../components/common/AlertBanner';
+import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 export default function Evaluation() {
+  const { id: routeEvaluationId } = useParams();
   const { latestEvaluation, fetchAndLoadEvaluation } = useInterview();
   const evaluation = latestEvaluation;
 
   const [expandedQuestions, setExpandedQuestions] = useState({ 0: true });
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isLoadingRouteEval, setIsLoadingRouteEval] = useState(false);
   const [refreshError, setRefreshError] = useState('');
+
+  useEffect(() => {
+    if (!routeEvaluationId) return;
+    const currentId = evaluation?.backendInterviewId || evaluation?.id;
+    if (String(currentId) === String(routeEvaluationId)) return;
+
+    let mounted = true;
+    setIsLoadingRouteEval(true);
+    setRefreshError('');
+    fetchAndLoadEvaluation({ id: routeEvaluationId, backendInterviewId: routeEvaluationId })
+      .catch((err) => {
+        if (mounted) {
+          setRefreshError(err.message || 'Failed to load evaluation report.');
+        }
+      })
+      .finally(() => {
+        if (mounted) setIsLoadingRouteEval(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [routeEvaluationId]);
 
   const toggleAccordion = (idx) => {
     setExpandedQuestions((prev) => ({
@@ -64,6 +89,14 @@ export default function Evaluation() {
     }
   };
 
+  if (isLoadingRouteEval) {
+    return (
+      <div className="min-h-[50vh] flex items-center justify-center">
+        <LoadingSpinner label="Loading evaluation report..." />
+      </div>
+    );
+  }
+
   if (!evaluation) {
     return (
       <div className="max-w-lg mx-auto py-10">
@@ -93,7 +126,7 @@ export default function Evaluation() {
   const score = evaluation.overallScore || 0;
   const reviews = evaluation.questionReviews || [];
   const scoreColor =
-    score >= 75 ? '#15803D' : score >= 50 ? '#1D4ED8' : '#B45309';
+    score >= 75 ? '#15803D' : score >= 50 ? '#202A44' : '#B45309';
 
   return (
     <div className="space-y-6">
@@ -138,7 +171,7 @@ export default function Evaluation() {
       {refreshError && <AlertBanner variant="error" message={refreshError} />}
 
       {/* Overall Scorecard */}
-      <div className="bg-white rounded-xl border border-slate-200 p-6">
+      <div className="bg-white/95 rounded-3xl border border-[#202A44]/[0.07] shadow-[0_10px_30px_-16px_rgba(32,42,68,0.14)] p-6 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-[#202A44]/25 hover:shadow-[0_18px_38px_-16px_rgba(32,42,68,0.24)]">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
           <div className="md:col-span-4 flex flex-col items-center justify-center md:border-r border-slate-200 pb-6 md:pb-0 md:pr-6 border-b md:border-b-0">
             <div className="relative w-32 h-32 flex items-center justify-center">
@@ -293,25 +326,25 @@ export default function Evaluation() {
             return (
               <div
                 key={idx}
-                className="bg-white rounded-xl border border-slate-200 overflow-hidden"
+                className="bg-white/95 rounded-3xl border border-[#202A44]/[0.07] shadow-[0_8px_24px_-14px_rgba(32,42,68,0.12)] overflow-hidden transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-[#202A44]/25 hover:shadow-[0_18px_38px_-16px_rgba(32,42,68,0.24)]"
               >
                 <button
                   type="button"
                   onClick={() => toggleAccordion(idx)}
                   aria-expanded={isExpanded}
-                  className="w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/80 transition-colors cursor-pointer"
+                  className="w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-[#EFE3CE]/30 transition-colors cursor-pointer"
                 >
                   <div className="flex items-start sm:items-center gap-3 min-w-0">
-                    <span className="w-8 h-8 rounded-lg bg-slate-900 text-white font-semibold text-xs flex items-center justify-center shrink-0 tabular-nums">
+                    <span className="w-8 h-8 rounded-xl bg-[#202A44] text-[#EFE3CE] font-semibold text-xs flex items-center justify-center shrink-0 tabular-nums">
                       Q{rev.questionNumber || idx + 1}
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500">
-                        <span className="text-blue-700 font-semibold">{rev.topic}</span>
+                        <span className="text-[#202A44] font-semibold">{rev.topic}</span>
                         <span>•</span>
                         <span>{rev.difficulty || evaluation.difficulty}</span>
                       </div>
-                      <h3 className="text-sm font-semibold text-slate-900 mt-0.5 line-clamp-1">
+                      <h3 className="text-sm font-semibold text-[#202A44] mt-0.5 line-clamp-1">
                         {rev.questionText}
                       </h3>
                     </div>
@@ -410,9 +443,9 @@ export default function Evaluation() {
                     )}
 
                     {rev.improvements && rev.improvements.length > 0 && (
-                      <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 space-y-1">
-                        <span className="font-semibold flex items-center gap-1.5 text-slate-900">
-                          <Target className="w-3.5 h-3.5 text-blue-700" />
+                      <div className="p-3.5 rounded-2xl bg-[#EFE3CE]/35 border border-[#202A44]/15 text-xs text-[#202A44]">
+                        <span className="font-semibold flex items-center gap-1.5 text-[#202A44]">
+                          <Target className="w-3.5 h-3.5 text-[#202A44]" />
                           Suggested Improvements
                         </span>
                         <ul className="list-disc pl-5 space-y-0.5 text-slate-700">
@@ -452,22 +485,22 @@ export default function Evaluation() {
                       </div>
                     )}
 
-                    <div className="p-3.5 rounded-lg bg-blue-50/60 border border-blue-200 text-xs text-slate-800">
-                      <span className="font-semibold text-blue-950 block mb-1">
+                    <div className="p-3.5 rounded-2xl bg-[#EFE3CE]/55 border border-[#202A44]/15 text-xs text-[#202A44]">
+                      <span className="font-semibold text-[#202A44] block mb-1">
                         Evaluator Feedback
                       </span>
                       <p className="leading-relaxed">{rev.feedback}</p>
                     </div>
 
                     {rev.sampleIdealAnswer && (
-                      <div className="p-4 rounded-lg bg-slate-900 text-slate-100 space-y-1.5">
+                      <div className="p-4 rounded-2xl bg-[#202A44] text-[#EFE3CE] space-y-1.5">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-blue-300 flex items-center gap-1.5">
+                          <span className="font-semibold text-[#EFE3CE] flex items-center gap-1.5">
                             <BookOpen className="w-3.5 h-3.5" />
                             Benchmark Model Answer
                           </span>
                         </div>
-                        <p className="text-xs text-slate-300 leading-relaxed">
+                        <p className="text-xs text-[#EFE3CE]/90 leading-relaxed whitespace-pre-wrap">
                           {rev.sampleIdealAnswer}
                         </p>
                       </div>
@@ -481,7 +514,7 @@ export default function Evaluation() {
       </div>
 
       {/* Footer Actions */}
-      <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+      <div className="bg-white/95 rounded-3xl border border-[#202A44]/[0.07] shadow-[0_10px_28px_-16px_rgba(32,42,68,0.14)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">Next Steps</h3>
           <p className="text-xs text-slate-500 mt-0.5">

@@ -93,7 +93,7 @@ export default function History() {
         return;
       }
       await fetchAndLoadEvaluation(item);
-      navigate('/evaluation');
+      navigate(`/evaluation/${item.id}`);
     } catch (err) {
       setReportError(err.message || 'Failed to load evaluation report from backend.');
     }
@@ -185,7 +185,7 @@ export default function History() {
             className="flex-1"
           />
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full lg:w-auto lg:min-w-[520px] items-center">
             <FormSelect
               value={techFilter}
               onChange={(e) => setTechFilter(e.target.value)}
@@ -222,13 +222,13 @@ export default function History() {
                 { value: 'in_progress', label: 'In Progress' },
               ]}
             />
-
-            {hasActiveFilters && (
-              <Button variant="ghost" size="sm" onClick={resetFilters}>
-                Reset
-              </Button>
-            )}
           </div>
+
+          {hasActiveFilters && (
+            <Button variant="ghost" size="sm" onClick={resetFilters} className="shrink-0">
+              Reset
+            </Button>
+          )}
         </div>
       </Card>
 
@@ -270,7 +270,7 @@ export default function History() {
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <tr className="border-b border-[#202A44]/10 bg-[#EFE3CE]/45 text-[11px] font-semibold uppercase tracking-wider text-[#202A44]/75">
                   <th className="py-3.5 px-5">Technology</th>
                   <th className="py-3.5 px-4">Interview Type</th>
                   <th className="py-3.5 px-4">Difficulty</th>
@@ -282,7 +282,7 @@ export default function History() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
                 {filteredHistory.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                  <tr key={item.id} className="hover:bg-[#EFE3CE]/25 transition-colors">
                     <td className="py-3.5 px-5 font-semibold text-slate-900 whitespace-nowrap">
                       {item.technology || 'Technical'}
                     </td>
