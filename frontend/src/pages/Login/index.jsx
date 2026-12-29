@@ -68,12 +68,12 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F6F9] flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#EFE3CE] flex flex-col lg:flex-row">
       {/* Left Brand Panel */}
-      <div className="hidden lg:flex lg:w-5/12 bg-[#0F172A] text-white p-10 flex-col justify-between border-r border-slate-800">
+      <div className="hidden lg:flex lg:w-5/12 bg-[#202A44] text-white p-10 flex-col justify-between border-r border-white/10">
         <div>
           <Link to="/" className="inline-flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-blue-700 flex items-center justify-center text-white">
+            <div className="w-10 h-10 rounded-lg bg-[#EFE3CE] flex items-center justify-center text-[#202A44]">
               <GraduationCap className="w-6 h-6" />
             </div>
             <div>
@@ -120,10 +120,10 @@ export default function Login() {
       <div className="flex-1 flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-12">
         <div className="sm:mx-auto sm:w-full sm:max-w-md">
           <div className="lg:hidden flex items-center justify-center gap-2.5 mb-6">
-            <div className="w-9 h-9 rounded-lg bg-blue-700 flex items-center justify-center text-white">
+            <div className="w-9 h-9 rounded-lg bg-[#202A44] flex items-center justify-center text-[#EFE3CE]">
               <GraduationCap className="w-5 h-5" />
             </div>
-            <span className="text-lg font-bold text-slate-900">InterviewPrep AI</span>
+            <span className="text-lg font-bold text-[#202A44]">InterviewPrep AI</span>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 shadow-sm">

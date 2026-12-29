@@ -203,8 +203,8 @@ export default function Performance() {
                 <AreaChart data={trendData} margin={{ top: 10, right: 16, left: -20, bottom: 0 }}>
                   <defs>
                     <linearGradient id="perfTrendFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#1D4ED8" stopOpacity={0.2} />
-                      <stop offset="95%" stopColor="#1D4ED8" stopOpacity={0.0} />
+                      <stop offset="5%" stopColor="#202A44" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#202A44" stopOpacity={0.0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
@@ -212,10 +212,10 @@ export default function Performance() {
                   <YAxis domain={[0, 100]} stroke="#64748B" fontSize={11} tickLine={false} />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: '#0F172A',
+                      backgroundColor: '#202A44',
                       border: 'none',
                       borderRadius: '8px',
-                      color: '#fff',
+                      color: '#EFE3CE',
                       fontSize: '12px',
                     }}
                     formatter={(val, _name, item) => [
@@ -226,11 +226,11 @@ export default function Performance() {
                   <Area
                     type="monotone"
                     dataKey="score"
-                    stroke="#1D4ED8"
-                    strokeWidth={2}
+                    stroke="#202A44"
+                    strokeWidth={2.5}
                     fill="url(#perfTrendFill)"
-                    dot={{ r: 3.5, fill: '#1D4ED8', stroke: '#fff', strokeWidth: 2 }}
-                    activeDot={{ r: 5, fill: '#1E3A8A' }}
+                    dot={{ r: 3.5, fill: '#202A44', stroke: '#EFE3CE', strokeWidth: 2 }}
+                    activeDot={{ r: 5.5, fill: '#202A44', stroke: '#EFE3CE', strokeWidth: 2 }}
                   />
                 </AreaChart>
               </ResponsiveContainer>
@@ -264,10 +264,10 @@ export default function Performance() {
                     <YAxis domain={[0, 100]} stroke="#64748B" fontSize={11} tickLine={false} />
                     <Tooltip
                       contentStyle={{
-                        backgroundColor: '#0F172A',
+                        backgroundColor: '#202A44',
                         border: 'none',
                         borderRadius: '8px',
-                        color: '#fff',
+                        color: '#EFE3CE',
                         fontSize: '12px',
                       }}
                       formatter={(val, _name, item) => [
@@ -275,7 +275,7 @@ export default function Performance() {
                         'Average',
                       ]}
                     />
-                    <Bar dataKey="averageScore" fill="#1D4ED8" radius={[6, 6, 0, 0]} maxBarSize={44} />
+                    <Bar dataKey="averageScore" fill="#202A44" radius={[6, 6, 0, 0]} maxBarSize={44} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

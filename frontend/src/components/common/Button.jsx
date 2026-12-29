@@ -2,15 +2,15 @@ import React from 'react';
 
 const variantClasses = {
   primary:
-    'bg-blue-700 hover:bg-blue-800 text-white border border-transparent focus-visible:ring-blue-600',
+    'bg-[#202A44] hover:bg-[#161d31] text-[#EFE3CE] border border-transparent shadow-sm focus-visible:ring-[#202A44]',
   navy:
-    'bg-slate-900 hover:bg-slate-800 text-white border border-transparent focus-visible:ring-slate-700',
+    'bg-[#202A44] hover:bg-[#161d31] text-[#EFE3CE] border border-transparent shadow-sm focus-visible:ring-[#202A44]',
   secondary:
-    'bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 focus-visible:ring-blue-600',
+    'bg-white hover:bg-[#FAF5EB] text-[#202A44] border border-[#202A44]/20 focus-visible:ring-[#202A44]',
   outline:
-    'bg-transparent hover:bg-blue-50 text-blue-700 border border-blue-300 focus-visible:ring-blue-600',
+    'bg-transparent hover:bg-[#202A44] text-[#202A44] hover:text-[#EFE3CE] border border-[#202A44]/30 focus-visible:ring-[#202A44]',
   ghost:
-    'bg-transparent hover:bg-slate-100 text-slate-600 border border-transparent focus-visible:ring-slate-400',
+    'bg-transparent hover:bg-[#202A44]/10 text-[#202A44] border border-transparent focus-visible:ring-[#202A44]/40',
   danger:
     'bg-rose-700 hover:bg-rose-800 text-white border border-transparent focus-visible:ring-rose-600',
   success:

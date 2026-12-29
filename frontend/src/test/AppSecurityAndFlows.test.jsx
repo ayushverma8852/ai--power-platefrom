@@ -9,6 +9,8 @@ import Signup from '../pages/Signup';
 import StartInterview from '../pages/StartInterview';
 import InterviewSession from '../pages/InterviewSession';
 import History from '../pages/History';
+import DashboardLayout from '../components/layout/DashboardLayout';
+import FormSelect from '../components/common/FormSelect';
 import { authService } from '../services/authService';
 import * as InterviewContextModule from '../context/InterviewContext';
 import * as aiServiceModule from '../services/aiService';
@@ -619,5 +621,171 @@ describe('Security & Quality Frontend Tests', () => {
 
     expect(await screen.findByText(/AI Quota Reset Required:/i)).toBeInTheDocument();
     expect(screen.getByText(/Wait for quota reset before retrying/i)).toBeInTheDocument();
+  });
+
+  it('DashboardLayout applies navy/cream theme, renders Prepare & Performance links, footer, and toggles sidebar via hamburger', async () => {
+    vi.spyOn(aiServiceModule, 'checkAiServiceStatus').mockResolvedValue({
+      success: true,
+      state: 'READY',
+      model: 'llama-3.3-70b',
+    });
+
+    localStorage.setItem('token', 'jwt-layout');
+    localStorage.setItem(
+      'interviewprep_user',
+      JSON.stringify({ id: 1, fullName: 'Alice Dev', email: 'alice@test.com' })
+    );
+    vi.spyOn(authService, 'getCurrentUser').mockResolvedValue({
+      id: 1,
+      username: 'alice',
+      email: 'alice@test.com',
+      fullName: 'Alice Dev',
+    });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider>
+          <DashboardLayout />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const header = screen.getByRole('banner');
+    await within(header).findByText(/Alice Dev/i);
+
+    const layoutRoot = container.firstChild;
+    expect(layoutRoot).toHaveClass('bg-[#EFE3CE]');
+
+    expect(header).toHaveClass('bg-[#202A44]', 'w-full');
+    expect(header.firstChild).toHaveClass('xl:grid-cols-[1fr_auto_1fr]');
+    expect(within(header).queryByText(/AI Service Ready/i)).not.toBeInTheDocument();
+    expect(within(header).getByPlaceholderText(/search history/i)).toBeInTheDocument();
+
+    const navCenter = within(header).getByRole('navigation', { name: /primary navbar options/i });
+    expect(navCenter).toHaveClass('xl:justify-self-center');
+
+    const prepareLink = within(header).getByRole('link', { name: /prepare/i });
+    const performanceLink = within(header).getByRole('link', { name: /performance/i });
+    expect(prepareLink).toHaveAttribute('href', '/start-interview');
+    expect(performanceLink).toHaveAttribute('href', '/performance');
+    expect(prepareLink).toHaveClass('text-[#EFE3CE]', 'hover:bg-white/10');
+
+    const footer = screen.getByRole('contentinfo');
+    expect(footer).toHaveClass('bg-[#202A44]');
+
+    const sidebar = container.querySelector('aside[aria-label="Primary Navigation"]');
+    expect(sidebar).toHaveAttribute('aria-hidden', 'true');
+    expect(sidebar).toHaveClass('-translate-x-full');
+
+    const hamburgerBtn = screen.getByRole('button', { name: /toggle navigation menu/i });
+    fireEvent.click(hamburgerBtn);
+
+    expect(sidebar).toHaveAttribute('aria-hidden', 'false');
+    expect(sidebar).toHaveClass('translate-x-0');
+
+    const sidebarDashboardLink = within(sidebar).getByRole('link', { name: /dashboard/i });
+    expect(sidebarDashboardLink).not.toHaveClass('bg-[#EFE3CE]');
+    expect(sidebarDashboardLink).toHaveClass('hover:bg-white/10');
+
+    const closeBtn = screen.getByRole('button', { name: /close navigation menu/i });
+    fireEvent.click(closeBtn);
+
+    expect(sidebar).toHaveAttribute('aria-hidden', 'true');
+    expect(sidebar).toHaveClass('-translate-x-full');
+
+    fireEvent.click(hamburgerBtn);
+    fireEvent.click(sidebarDashboardLink);
+    expect(sidebarDashboardLink).toHaveClass('bg-[#EFE3CE]', 'text-[#202A44]');
+    expect(sidebar).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('FormSelect renders curved Navy/Cream card trigger and custom listbox dropdown options', () => {
+    const handleChange = vi.fn();
+
+    render(
+      <FormSelect
+        label="Difficulty"
+        value="Intermediate"
+        onChange={handleChange}
+        options={[
+          { value: 'Beginner', label: 'Beginner' },
+          { value: 'Intermediate', label: 'Intermediate' },
+          { value: 'Advanced', label: 'Advanced' },
+        ]}
+      />
+    );
+
+    const trigger = screen.getByRole('button', { name: /difficulty/i });
+    expect(trigger).toHaveClass('rounded-2xl');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(trigger);
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    const listbox = screen.getByRole('listbox', { name: /difficulty/i });
+    expect(listbox).toHaveClass('rounded-2xl');
+
+    const advancedOption = within(listbox).getByRole('option', { name: /advanced/i });
+    fireEvent.click(advancedOption);
+
+    expect(handleChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: expect.objectContaining({ value: 'Advanced' }),
+      })
+    );
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
+
+  it('InterviewSession supports Code Mode monospace toggle and Tab indentation', () => {
+    const saveAnswerMock = vi.fn();
+
+    vi.spyOn(InterviewContextModule, 'useInterview').mockReturnValue({
+      config: { technology: 'Java', difficulty: 'Intermediate', interviewType: 'Technical' },
+      activeSession: {
+        backendId: 66,
+        isActive: true,
+        questions: [
+          {
+            id: 301,
+            question: 'Write a thread-safe singleton in Java.',
+            topic: 'Design Patterns',
+            difficulty: 'Intermediate',
+          },
+        ],
+        currentIndex: 0,
+        answers: { 301: 'class Singleton {' },
+        startedAt: Date.now(),
+        timeElapsed: 10,
+        isSubmitted: false,
+      },
+      isSavingAnswer: false,
+      saveError: '',
+      retrySaveCurrentAnswer: vi.fn(),
+      saveAnswer: saveAnswerMock,
+      nextQuestion: vi.fn(),
+      prevQuestion: vi.fn(),
+      jumpToQuestion: vi.fn(),
+      completeInterview: vi.fn(),
+      resumeInterview: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <InterviewSession />
+      </MemoryRouter>
+    );
+
+    const codeModeBtn = screen.getByRole('button', { name: /code mode/i });
+    const textarea = screen.getByRole('textbox');
+    expect(textarea).not.toHaveClass('font-mono');
+
+    fireEvent.click(codeModeBtn);
+    expect(textarea).toHaveClass('font-mono');
+
+    textarea.selectionStart = 'class Singleton {'.length;
+    textarea.selectionEnd = 'class Singleton {'.length;
+    fireEvent.keyDown(textarea, { key: 'Tab' });
+
+    expect(saveAnswerMock).toHaveBeenCalledWith(301, 'class Singleton {  ');
   });
 });

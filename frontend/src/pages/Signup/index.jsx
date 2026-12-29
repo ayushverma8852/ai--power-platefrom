@@ -85,12 +85,12 @@ export default function Signup() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F6F9] flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#EFE3CE] flex flex-col lg:flex-row">
       {/* Left Brand Panel */}
-      <div className="hidden lg:flex lg:w-5/12 bg-[#0F172A] text-white p-10 flex-col justify-between border-r border-slate-800">
+      <div className="hidden lg:flex lg:w-5/12 bg-[#202A44] text-white p-10 flex-col justify-between border-r border-white/10">
         <div>
           <Link to="/" className="inline-flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-blue-700 flex items-center justify-center text-white">
+            <div className="w-10 h-10 rounded-lg bg-[#EFE3CE] flex items-center justify-center text-[#202A44]">
               <GraduationCap className="w-6 h-6" />
             </div>
             <div>

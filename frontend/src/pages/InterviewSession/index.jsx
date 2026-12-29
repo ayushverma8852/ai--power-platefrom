@@ -10,6 +10,7 @@ import {
   Check,
   FileCheck2,
   Play,
+  Code2,
 } from 'lucide-react';
 import { useInterview } from '../../context/InterviewContext';
 import Button from '../../components/common/Button';
@@ -76,6 +77,7 @@ export default function InterviewSession() {
   }, [activeSession.timeElapsed]);
 
   const [showHint, setShowHint] = useState(false);
+  const [useCodeMode, setUseCodeMode] = useState(false);
   const [showFinishModal, setShowFinishModal] = useState(false);
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [finishError, setFinishError] = useState('');
@@ -127,6 +129,20 @@ export default function InterviewSession() {
   const handleAnswerChange = (e) => {
     if (currentQuestion) {
       saveAnswer(currentQuestion.id, e.target.value);
+    }
+  };
+
+  const handleAnswerKeyDown = (e) => {
+    if (useCodeMode && e.key === 'Tab' && currentQuestion) {
+      e.preventDefault();
+      const target = e.currentTarget;
+      const start = target.selectionStart;
+      const end = target.selectionEnd;
+      const nextVal = `${currentAnswer.slice(0, start)}  ${currentAnswer.slice(end)}`;
+      saveAnswer(currentQuestion.id, nextVal);
+      requestAnimationFrame(() => {
+        target.selectionStart = target.selectionEnd = start + 2;
+      });
     }
   };
 
@@ -241,7 +257,7 @@ export default function InterviewSession() {
   return (
     <div className="space-y-5">
       {/* Top Session Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 px-4 py-3.5 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="bg-white/95 rounded-3xl border border-[#202A44]/[0.07] shadow-[0_10px_28px_-16px_rgba(32,42,68,0.14)] px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="navy">{config.technology}</Badge>
           <Badge variant="slate">{config.difficulty}</Badge>
@@ -292,12 +308,12 @@ export default function InterviewSession() {
                 disabled={isSavingAnswer || isEvaluating}
                 onClick={() => jumpToQuestion(idx)}
                 title={`Question ${idx + 1}${q.topic ? `: ${q.topic}` : ''}`}
-                className={`w-8 h-8 rounded-lg text-xs font-semibold flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 tabular-nums ${
+                className={`w-8 h-8 rounded-xl text-xs font-semibold flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 tabular-nums ${
                   isCurrent
-                    ? 'bg-blue-700 text-white'
+                    ? 'bg-[#202A44] text-[#EFE3CE] shadow-sm'
                     : isAnswered
                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    : 'bg-[#EFE3CE]/60 text-[#202A44] hover:bg-[#EFE3CE]'
                 }`}
               >
                 {idx + 1}
@@ -326,7 +342,7 @@ export default function InterviewSession() {
               <button
                 type="button"
                 onClick={() => setShowHint((prev) => !prev)}
-                className="text-xs font-medium text-blue-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                className="text-xs font-semibold text-[#202A44] hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
                 <HelpCircle className="w-3.5 h-3.5" />
                 <span>{showHint ? 'Hide Hint' : 'Show Hint'}</span>
@@ -348,14 +364,30 @@ export default function InterviewSession() {
 
         {/* Answer Input */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <label htmlFor="candidate-answer" className="font-semibold text-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <label htmlFor="candidate-answer" className="font-semibold text-[#202A44]">
               Your Answer
             </label>
-            <div className="flex items-center gap-2.5 text-slate-500 tabular-nums">
-              <span>{words} words</span>
-              <span>•</span>
-              <span>{chars} characters</span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setUseCodeMode((prev) => !prev)}
+                aria-pressed={useCodeMode}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  useCodeMode
+                    ? 'bg-[#202A44] text-[#EFE3CE] border-[#202A44]'
+                    : 'bg-[#EFE3CE]/50 text-[#202A44] border-[#202A44]/20 hover:bg-[#EFE3CE]'
+                }`}
+                title="Toggle monospace font and Tab indentation for code answers"
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                <span>{useCodeMode ? 'Code Mode On' : 'Code Mode'}</span>
+              </button>
+              <div className="flex items-center gap-2 text-slate-500 tabular-nums">
+                <span>{words} words</span>
+                <span>•</span>
+                <span>{chars} characters</span>
+              </div>
             </div>
           </div>
 
@@ -363,9 +395,12 @@ export default function InterviewSession() {
             id="candidate-answer"
             value={currentAnswer}
             onChange={handleAnswerChange}
+            onKeyDown={handleAnswerKeyDown}
             rows={9}
             placeholder="Write a structured response covering core principles, trade-offs, and practical examples..."
-            className="w-full p-3.5 rounded-lg border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition-colors resize-y leading-relaxed"
+            className={`w-full p-3.5 rounded-2xl border border-[#202A44]/20 text-sm text-[#202A44] placeholder-slate-400 focus:outline-none focus:border-[#202A44] focus:ring-2 focus:ring-[#202A44]/15 transition-colors resize-y leading-relaxed ${
+              useCodeMode ? 'font-mono bg-[#FAF5EB]/60 text-[13px]' : 'bg-white'
+            }`}
           />
 
           <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
